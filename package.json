@@ -1,0 +1,24 @@
+{
+  "name": "agent-hub",
+  "version": "1.0.0",
+  "description": "Private mobile & terminal control plane for Claude Code, Codex, and Antigravity sessions over tmux and Tailscale",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "hub": "./bin/hub.mjs",
+    "a": "./bin/agents.mjs",
+    "model-usage": "./bin/model-usage.mjs"
+  },
+  "scripts": {
+    "start": "node ./src/server.mjs",
+    "hub": "node ./bin/hub.mjs",
+    "usage": "node ./bin/model-usage.mjs"
+  },
+  "dependencies": {
+    "qrcode-terminal": "^0.12.0",
+    "web-push": "^4.0.0"
+  }
+}

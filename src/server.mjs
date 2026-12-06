@@ -1,0 +1,1025 @@
+import { execFile, execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { promisify } from "node:util";
+import {
+  discoverAllMacSessions,
+  findClaudeSessionByPrefix,
+  findClaudeTranscript,
+  findSessionIdsByTmuxPanes,
+  formatModelAndEffort,
+  humanizeTitle,
+  readCodexActivity,
+  readCodexChat,
+  readThreadTitle,
+  readUnifiedChat,
+  shortProject,
+} from "./discovery.mjs";
+import {
+  AGY_BIN,
+  ASSETS_DIR,
+  CODEX_BIN,
+  DATA_DIR,
+  DELEGATED_RUNS_DIR,
+  PORT,
+  TAILSCALE_BIN,
+  dataPath,
+  ensureDataDir,
+} from "./paths.mjs";
+import {
+  addSubscription,
+  getVapidPublicKey,
+  removeSubscription,
+  startCompletionWatcher,
+  subscriptionCount,
+} from "./push.mjs";
+import { liveHolders } from "./sessions.mjs";
+import { acknowledgeThreads, readAt } from "./thread-activity.mjs";
+import {
+  capturePane,
+  createSession,
+  extractQueuedFromPane,
+  getSessionMeta,
+  killSession,
+  listPanePids,
+  listPresets,
+  listSessions,
+  resizeSession,
+  resumeExternalSession,
+  sendKey,
+  sendQueuedImmediately,
+  sendText,
+} from "./tmux.mjs";
+import { transcribeAudioDataUrl } from "./transcribe.mjs";
+import { HTML, MANIFEST, SERVICE_WORKER } from "./ui.mjs";
+import { collectAllUsage } from "./usage.mjs";
+
+const TOKEN_PATH = dataPath(".token");
+const QUEUE_PATH = dataPath("queue-state.json");
+const HIDDEN_PATH = dataPath("hidden-threads.json");
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const AGENT_PROVIDERS = new Set(["claude", "codex", "agy"]);
+const runAgentCommand = promisify(execFile);
+
+function readHiddenThreads() {
+  try {
+    return new Set(JSON.parse(fs.readFileSync(HIDDEN_PATH, "utf8")));
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    return new Set();
+  }
+}
+
+function threadKeys(thread) {
+  const ids = [thread.id];
+  if (thread.tmuxName) ids.push(`tmux:${thread.tmuxName}`);
+  return [...new Set(ids)].map((id) => `${thread.provider}:${id}`);
+}
+
+async function changeThread({ action, provider, sessionId, tmuxName, confirmed }) {
+  if (!AGENT_PROVIDERS.has(provider) || typeof sessionId !== "string") {
+    throw new Error("Invalid thread.");
+  }
+  const thread = buildUnifiedThreads({ force: true }).find(
+    (item) =>
+      item.provider === provider &&
+      (item.id === sessionId || (sessionId === `tmux:${tmuxName}` && item.tmuxName === tmuxName)),
+  );
+  if (!thread) throw new Error("Thread not found. Refresh the thread list and try again.");
+
+  if (action === "hide" || action === "show") {
+    const hidden = readHiddenThreads();
+    for (const key of threadKeys(thread)) {
+      if (action === "hide") hidden.add(key);
+      else hidden.delete(key);
+    }
+    ensureDataDir();
+    const temp = `${HIDDEN_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify([...hidden]), { mode: 0o600 });
+    fs.renameSync(temp, HIDDEN_PATH);
+    return;
+  }
+  if (action === "close") {
+    if (!thread.tmuxName) throw new Error("This thread has no active tmux session in Agent Hub.");
+    const panes = listPanePids().get(thread.tmuxName) || [];
+    if (panes.length !== 1) {
+      throw new Error("Close this session from your terminal — it has multiple panes or windows.");
+    }
+    killSession(thread.tmuxName);
+    return;
+  }
+
+  if (action !== "delete" || confirmed !== true) throw new Error("Please confirm thread deletion.");
+  if (!UUID.test(thread.id)) throw new Error("This thread has no saved local history.");
+  if (thread.tmuxName || thread.status === "active" || liveHolders(provider, thread.id).length) {
+    throw new Error("Close the session before deleting it.");
+  }
+
+  if (provider === "claude") {
+    const file = findClaudeTranscript(thread.rawCwd, thread.id);
+    if (!file) throw new Error("Local Claude transcript file not found.");
+    const trash = dataPath("trash");
+    fs.mkdirSync(trash, { recursive: true, mode: 0o700 });
+    fs.renameSync(file, path.join(trash, `${thread.id}-${Date.now()}.jsonl`));
+    return;
+  }
+
+  const command = provider === "codex" ? CODEX_BIN : AGY_BIN;
+  const args = provider === "codex" ? ["delete", "--force", thread.id] : ["conversations", "clean", "--yes", thread.id];
+  try {
+    await runAgentCommand(command, args, { timeout: 20_000, cwd: DATA_DIR });
+  } catch (err) {
+    throw new Error(err.stderr?.trim().split("\n").at(-1) || "The provider could not delete this thread.");
+  }
+}
+
+function readHubQueues() {
+  try {
+    return JSON.parse(fs.readFileSync(QUEUE_PATH, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeHubQueues(data) {
+  try {
+    ensureDataDir();
+    fs.writeFileSync(QUEUE_PATH, JSON.stringify(data, null, 2));
+  } catch {
+    // Ignore write failure.
+  }
+}
+
+function normalizeQueueText(s) {
+  return String(s || "")
+    .replace(/\s+/g, " ")
+    .replace(/(?:\.{3}|…)\s*$/, "")
+    .trim()
+    .toLowerCase();
+}
+
+function queueTextsMatch(a, b) {
+  const na = normalizeQueueText(a);
+  const nb = normalizeQueueText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const shorter = na.length <= nb.length ? na : nb;
+  const longer = na.length <= nb.length ? nb : na;
+  if (shorter.length >= 12 && longer.startsWith(shorter)) return true;
+  return false;
+}
+
+function queueKeyFor({ sessionId, tmuxName }) {
+  if (sessionId?.startsWith("tmux:")) return tmuxName || sessionId.slice("tmux:".length);
+  return String(sessionId || tmuxName || "").trim();
+}
+
+function recordHubQueued({ sessionId, tmuxName, text }) {
+  const clean = String(text || "").trim();
+  const key = queueKeyFor({ sessionId, tmuxName });
+  if (!clean || !key) return;
+  const all = readHubQueues();
+  const list = Array.isArray(all[key]) ? all[key] : [];
+  list.push({
+    id: crypto.randomBytes(4).toString("hex"),
+    text: clean,
+    sentAtMs: Date.now(),
+    source: "hub",
+  });
+  all[key] = list.slice(-20);
+  writeHubQueues(all);
+}
+
+function resolveLiveTmuxName({ provider, sessionId, tmuxName }) {
+  const sessions = listSessions();
+  const names = new Set(sessions.map((s) => s.name));
+  const codexWithId = provider === "codex" && UUID.test(sessionId || "");
+  if (tmuxName && names.has(tmuxName) && !codexWithId) return tmuxName;
+  if (!sessionId) return null;
+  const liveByTmux = findSessionIdsByTmuxPanes(listPanePids());
+  for (const [name, live] of liveByTmux.entries()) {
+    if (live?.sessionId === sessionId && names.has(name)) return name;
+  }
+  for (const s of sessions) {
+    if (liveByTmux.has(s.name)) continue;
+    const meta = getSessionMeta(s.name);
+    if (meta?.sessionId === sessionId) return s.name;
+  }
+  if (provider && provider !== "codex") {
+    const prefix = `${provider}-${String(sessionId).slice(0, 6).toLowerCase()}`;
+    if (names.has(prefix)) return prefix;
+  }
+  return null;
+}
+
+function describeRunEvent(line) {
+  let event;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const item = event.item ?? event.msg ?? event;
+  const type = String(item.type ?? event.type ?? event.event ?? "");
+  if (type === "result" && event.result && typeof event.result === "object") return event.result.response || null;
+  if (/agent_message|assistant|message/.test(type) && (item.text || item.content || item.message)) {
+    return String(item.text ?? item.content ?? item.message);
+  }
+  if (/command/.test(type) && item.command) return `$ ${Array.isArray(item.command) ? item.command.join(" ") : item.command}`;
+  if (typeof event.response === "string") return event.response;
+  return null;
+}
+
+function readDelegatedRunChat(runId, provider) {
+  const file = path.join(DELEGATED_RUNS_DIR, `${runId}.json`);
+  if (!fs.existsSync(file)) return { supported: false, messages: [] };
+  const run = JSON.parse(fs.readFileSync(file, "utf8"));
+  const messages = [{ role: "user", text: String(run.prompt || "").slice(0, 4000), tools: [] }];
+  const logFile = path.join(DELEGATED_RUNS_DIR, `${runId}.log`);
+  const steps = [];
+  if (fs.existsSync(logFile)) {
+    for (const line of fs.readFileSync(logFile, "utf8").split("\n")) {
+      const shown = describeRunEvent(line);
+      if (shown) steps.push(shown);
+    }
+  }
+  const running = run.status === "running";
+  const answer = running ? steps.filter((s) => !s.startsWith("$ ")).at(-1) || "" : String(run.output || run.error || "");
+  const tools = steps.filter((s) => s.startsWith("$ ")).slice(-12);
+  messages.push({ role: "assistant", text: answer || (running ? "Working …" : "No response."), tools });
+  const fmtM = formatModelAndEffort(provider, run.model, run.effort);
+  return {
+    supported: true,
+    provider,
+    model: fmtM.model || run.model || null,
+    effort: fmtM.effort || run.effort || null,
+    modelLabel: fmtM.label || "",
+    updatedAtMs: Date.parse(run.finishedAt || run.startedAt) || Date.now(),
+    busy: running,
+    messages,
+    queued: [],
+    children: [],
+    readOnly: true,
+  };
+}
+
+function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
+  const liveTmux = resolveLiveTmuxName({ provider, sessionId, tmuxName });
+  const cliQueue = Array.isArray(chat.queued) ? chat.queued : [];
+  const paneQueue = liveTmux ? extractQueuedFromPane(provider, liveTmux) : [];
+
+  const allHub = readHubQueues();
+  const keys = Array.from(new Set([sessionId, liveTmux, tmuxName].filter(Boolean)));
+  const recentUsers = (chat.messages || [])
+    .filter((m) => m.role === "user" && m.text)
+    .slice(-8)
+    .map((m) => m.text);
+
+  const now = Date.now();
+  const hubItems = [];
+  let hubChanged = false;
+  for (const key of keys) {
+    const raw = Array.isArray(allHub[key]) ? allHub[key] : [];
+    if (!raw.length) continue;
+    const kept = [];
+    for (const item of raw) {
+      const ageMs = now - (item.sentAtMs || 0);
+      const alreadyInTranscript = recentUsers.some((u) => queueTextsMatch(item.text, u));
+      const staleIdle = !chat.busy && paneQueue.length === 0 && cliQueue.length === 0 && ageMs > 12_000;
+      if (alreadyInTranscript || ageMs > 15 * 60_000 || staleIdle) {
+        hubChanged = true;
+        continue;
+      }
+      kept.push(item);
+      hubItems.push(item);
+    }
+    if (kept.length !== raw.length) {
+      if (kept.length) allHub[key] = kept;
+      else delete allHub[key];
+    }
+  }
+  if (hubChanged) writeHubQueues(allHub);
+
+  const merged = [];
+  const usedHubIds = new Set();
+
+  for (const c of cliQueue) {
+    const matchedHub = hubItems.find((h) => !usedHubIds.has(h.id) && queueTextsMatch(c.text, h.text));
+    if (matchedHub) usedHubIds.add(matchedHub.id);
+    merged.push({
+      text: c.text,
+      atMs: c.atMs || Date.now(),
+      source: "cli",
+      truncated: false,
+      canSendNow: Boolean(c.canSendNow),
+    });
+  }
+
+  for (const p of paneQueue) {
+    if (merged.some((m) => queueTextsMatch(m.text, p.text))) continue;
+    const matchedHub = hubItems.find((h) => !usedHubIds.has(h.id) && queueTextsMatch(p.text, h.text));
+    if (matchedHub) {
+      usedHubIds.add(matchedHub.id);
+      merged.push({
+        text: matchedHub.text,
+        atMs: matchedHub.sentAtMs,
+        source: "hub",
+        truncated: false,
+        canSendNow: Boolean(p.canSendNow),
+      });
+    } else {
+      merged.push({
+        text: p.text,
+        atMs: Date.now(),
+        source: "pane",
+        truncated: Boolean(p.truncated),
+        canSendNow: Boolean(p.canSendNow),
+      });
+    }
+  }
+
+  for (const h of hubItems) {
+    if (usedHubIds.has(h.id)) continue;
+    if (merged.some((m) => queueTextsMatch(m.text, h.text))) continue;
+    merged.push({
+      text: h.text,
+      atMs: h.sentAtMs,
+      source: "hub",
+      truncated: false,
+      canSendNow: provider === "agy",
+    });
+  }
+
+  return { tmuxName: liveTmux || tmuxName || null, queued: merged };
+}
+
+export function ensureToken() {
+  if (fs.existsSync(TOKEN_PATH)) {
+    const existing = fs.readFileSync(TOKEN_PATH, "utf8").trim();
+    if (existing.length >= 32) return existing;
+  }
+  const token = crypto.randomBytes(32).toString("hex");
+  ensureDataDir();
+  fs.writeFileSync(TOKEN_PATH, `${token}\n`, { mode: 0o600 });
+  fs.chmodSync(TOKEN_PATH, 0o600);
+  return token;
+}
+
+const TOKEN = ensureToken();
+
+function detectAllowedTailscaleLogin() {
+  try {
+    const raw = execFileSync(TAILSCALE_BIN, ["status", "--json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    });
+    const data = JSON.parse(raw);
+    const selfUid = data.Self?.UserID;
+    const user = selfUid && data.User ? data.User[String(selfUid)] : null;
+    return user?.LoginName ? String(user.LoginName).toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+const ALLOWED_TS_LOGIN = detectAllowedTailscaleLogin();
+
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ""));
+  const bufB = Buffer.from(String(b || ""));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isAuthed(req) {
+  const tsLogin = String(req.headers["tailscale-user-login"] || "").toLowerCase();
+  if (ALLOWED_TS_LOGIN && tsLogin && tsLogin === ALLOWED_TS_LOGIN) {
+    return true;
+  }
+  const cookies = (req.headers.cookie || "").split(/;\s*/);
+  for (const c of cookies) {
+    const [k, v] = c.split("=");
+    if (k === "hub_token" && safeEqual(v, TOKEN)) return true;
+  }
+  const auth = req.headers.authorization || "";
+  if (auth.startsWith("Bearer ") && safeEqual(auth.slice(7), TOKEN)) return true;
+  return false;
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(data));
+}
+
+async function storeUploadedFile(req) {
+  const rawName = req.headers["x-agent-hub-filename"];
+  const name = decodeURIComponent(String(rawName || ""))
+    .split(/[\\/]/)
+    .at(-1)
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim();
+  if (!name || name.length > 255) throw new Error("Invalid file name.");
+  return storeAttachment(name, await readAttachment(req, 25));
+}
+
+function readAttachment(req, limitMb) {
+  const maxBytes = limitMb * 1024 * 1024;
+  const sizeError = new Error(`Maximum file size is ${limitMb} MB.`);
+  if (Number(req.headers["content-length"]) > maxBytes) {
+    req.resume();
+    return Promise.reject(sizeError);
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size <= maxBytes) chunks.push(chunk);
+      else {
+        chunks.length = 0;
+        reject(sizeError);
+      }
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+    req.on("aborted", () => reject(new Error("Upload was aborted.")));
+  });
+}
+
+async function storeAttachment(name, bytes) {
+  if (!bytes.length) throw new Error("File is empty.");
+  const extension = path.extname(name);
+  const safeExtension = /^\.[a-zA-Z0-9]{1,16}$/.test(extension) ? extension : "";
+  const uploads = dataPath("uploads");
+  await fs.promises.mkdir(uploads, { recursive: true, mode: 0o700 });
+  const file = path.join(uploads, `file-${crypto.randomUUID()}${safeExtension}`);
+  await fs.promises.writeFile(file, bytes, { mode: 0o600, flag: "wx" });
+  return { name, path: file };
+}
+
+function readBody(req, maxBytes = 256 * 1024) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > maxBytes) {
+        reject(new Error("Body too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error("Invalid JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function detectTmuxProvider(session) {
+  const hay = `${session.name} ${session.command}`.toLowerCase();
+  if (hay.includes("claude") || hay.includes("fable") || hay.includes("opus") || hay.includes("sonnet")) {
+    return "claude";
+  }
+  if (hay.includes("codex") || hay.includes("sol")) return "codex";
+  if (hay.includes("agy") || hay.includes("gemini") || hay.includes("neon") || hay.includes("antigravity")) {
+    return "agy";
+  }
+  return "shell";
+}
+
+function buildUnifiedThreads({ force = false } = {}) {
+  const mac = discoverAllMacSessions({ force });
+  const tmuxList = listSessions();
+  const liveByTmux = findSessionIdsByTmuxPanes(listPanePids());
+
+  const tmuxBySessionId = new Map();
+  const tmuxByPrefix = new Map();
+  const tmuxByName = new Map(tmuxList.map((s) => [s.name, s]));
+  const matchedTmuxNames = new Set();
+  const hidden = readHiddenThreads();
+
+  for (const s of tmuxList) {
+    const live = liveByTmux.get(s.name);
+    if (live?.sessionId) {
+      if (!tmuxBySessionId.has(live.sessionId)) tmuxBySessionId.set(live.sessionId, s);
+      continue;
+    }
+    const meta = getSessionMeta(s.name);
+    if (meta?.sessionId) {
+      if (!tmuxBySessionId.has(meta.sessionId)) tmuxBySessionId.set(meta.sessionId, s);
+    } else {
+      const m = s.name.match(/^(claude|codex|agy)-([a-z0-9]{6,})$/i);
+      if (m) {
+        tmuxByPrefix.set(`${m[1].toLowerCase()}:${m[2].toLowerCase()}`, s);
+      }
+    }
+  }
+
+  function attachTmux(thread) {
+    let hit = tmuxBySessionId.get(thread.id) || null;
+    if (!hit && Array.isArray(thread.tmuxHints)) {
+      for (const h of thread.tmuxHints) {
+        if (tmuxByName.has(h)) {
+          hit = tmuxByName.get(h);
+          break;
+        }
+      }
+    }
+    if (!hit && thread.id && thread.provider !== "codex") {
+      hit = tmuxByPrefix.get(`${thread.provider}:${String(thread.id).slice(0, 6).toLowerCase()}`) || null;
+    }
+    if (hit) {
+      matchedTmuxNames.add(hit.name);
+      for (const [tName, live] of liveByTmux.entries()) {
+        if (live.sessionId === thread.id) matchedTmuxNames.add(tName);
+      }
+      thread.tmuxName = hit.name;
+      thread.status = "active";
+      const paneQ = extractQueuedFromPane(thread.provider, hit.name);
+      if (paneQ.length > 0) thread.queuedCount = paneQ.length;
+      const meta = getSessionMeta(hit.name);
+      if (meta?.model || meta?.effort) {
+        const fmtM = formatModelAndEffort(thread.provider, meta.model || thread.model, meta.effort || thread.effort);
+        thread.model = fmtM.model || thread.model;
+        thread.effort = fmtM.effort || thread.effort;
+        thread.modelLabel = fmtM.label || thread.modelLabel;
+      }
+    } else {
+      thread.tmuxName = null;
+    }
+    if (Array.isArray(thread.children)) {
+      for (const ch of thread.children) attachTmux(ch);
+    }
+  }
+
+  for (const t of mac) attachTmux(t);
+
+  const standalone = [];
+  for (const s of tmuxList) {
+    if (matchedTmuxNames.has(s.name)) continue;
+    const provider = detectTmuxProvider(s);
+    let meta = liveByTmux.get(s.name) || getSessionMeta(s.name);
+    if (!meta && s.name.startsWith("claude-")) {
+      const found = findClaudeSessionByPrefix(s.name.slice("claude-".length));
+      if (found) meta = { provider: "claude", ...found };
+    }
+    const resolvedProv = meta?.provider || provider;
+    const fmtM = formatModelAndEffort(resolvedProv, meta?.model, meta?.effort);
+    const savedTitle =
+      meta?.sessionId && readThreadTitle({ provider: resolvedProv, sessionId: meta.sessionId, cwd: meta.cwd, messages: [] });
+    const rawName = savedTitle || meta?.title || s.name;
+    let displayTitle = humanizeTitle(rawName, s.name);
+    if (/^(claude|codex|agy)-[0-9a-f]{6}$/i.test(displayTitle)) {
+      const labels = { claude: "New Claude session", codex: "New Codex session", agy: "New Antigravity session" };
+      displayTitle = labels[resolvedProv] || "New session";
+    }
+    standalone.push({
+      id: meta?.sessionId || `tmux:${s.name}`,
+      provider: resolvedProv,
+      kind: "main",
+      title: displayTitle,
+      cwd: shortProject(meta?.cwd || s.cwd),
+      rawCwd: meta?.cwd || s.cwd,
+      status: "active",
+      model: fmtM.model || null,
+      effort: fmtM.effort || null,
+      modelLabel: fmtM.label || "",
+      updatedAtMs: s.activityMs || Date.now(),
+      lastLine: "",
+      resumable: true,
+      tmuxName: s.name,
+      children: [],
+    });
+  }
+
+  const result = [...standalone, ...mac];
+  for (const thread of result) {
+    thread.hidden = threadKeys(thread).some((key) => hidden.has(key));
+    if (thread.provider === "codex" && UUID.test(thread.id)) {
+      const activity = readCodexActivity(thread.id);
+      thread.readyAtMs = activity?.readyAtMs || null;
+      thread.working = thread.status === "active" && Boolean(activity?.busy);
+    } else {
+      thread.working = thread.liveState === "busy";
+    }
+    thread.readAtMs = readAt(thread);
+  }
+  return result.sort((a, b) => {
+    if (a.status === "active" && b.status !== "active") return -1;
+    if (b.status === "active" && a.status !== "active") return 1;
+    return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+  });
+}
+
+function ensureThreadTmux(body) {
+  const provider = body.provider;
+  const sessionId = body.sessionId;
+  const existing = resolveLiveTmuxName(body);
+  if (existing) return { name: existing, created: false };
+  if (sessionId?.startsWith("tmux:")) {
+    throw new Error("This session is no longer open. Re-open it from the thread list and try again.");
+  }
+  if (!provider || !sessionId) {
+    throw new Error("Missing provider or sessionId.");
+  }
+  const res = resumeExternalSession({
+    provider,
+    sessionId,
+    name: `${provider}-${String(sessionId).slice(0, 6)}`,
+    cwd: body.cwd,
+    title: body.title,
+  });
+  return { name: res.name, created: !res.reused };
+}
+
+const PUBLIC_ASSETS = {
+  "/favicon.png": { file: "favicon.png", mime: "image/png" },
+  "/favicon.svg": { file: "favicon.svg", mime: "image/svg+xml" },
+  "/apple-touch-icon.png": { file: "apple-touch-icon.png", mime: "image/png" },
+  "/icon-512.png": { file: "icon-512.png", mime: "image/png" },
+  "/assets/claude.svg": { file: "claude.svg", mime: "image/svg+xml" },
+  "/assets/codex.svg": { file: "codex.svg", mime: "image/svg+xml" },
+  "/assets/agy.png": { file: "agy.png", mime: "image/png" },
+};
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
+  if (req.method === "GET" && url.pathname === "/manifest.webmanifest") {
+    res.writeHead(200, { "content-type": "application/manifest+json; charset=utf-8" });
+    res.end(MANIFEST);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/sw.js") {
+    res.writeHead(200, {
+      "content-type": "application/javascript; charset=utf-8",
+      "cache-control": "no-cache",
+    });
+    res.end(SERVICE_WORKER);
+    return;
+  }
+
+  const asset = PUBLIC_ASSETS[url.pathname];
+  if (req.method === "GET" && asset) {
+    const fp = path.join(ASSETS_DIR, asset.file);
+    if (fs.existsSync(fp)) {
+      res.writeHead(200, { "content-type": asset.mime, "cache-control": "public, max-age=86400" });
+      res.end(fs.readFileSync(fp));
+      return;
+    }
+  }
+
+  if (url.searchParams.has("t")) {
+    const candidate = url.searchParams.get("t");
+    if (safeEqual(candidate, TOKEN)) {
+      const isHttps = req.headers["x-forwarded-proto"] === "https";
+      const secureFlag = isHttps ? "; Secure" : "";
+      res.writeHead(302, {
+        "set-cookie": `hub_token=${TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secureFlag}`,
+        location: "/",
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Invalid token");
+    return;
+  }
+
+  if (!isAuthed(req)) {
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Not authenticated. Scan the QR code from 'hub status --qr' on your Mac.");
+    return;
+  }
+
+  try {
+    if (req.method === "GET" && url.pathname === "/") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(HTML);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/usage") {
+      const force = url.searchParams.get("fresh") === "1";
+      sendJson(res, 200, await collectAllUsage({ force }));
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/threads") {
+      const force = url.searchParams.get("fresh") === "1";
+      const threads = buildUnifiedThreads({ force }).map((thread) => ({
+        ...thread,
+        children: thread.children?.filter((item) => item.kind !== "task") || [],
+      }));
+      sendJson(res, 200, { threads, presets: listPresets() });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/read") {
+      if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
+        return sendJson(res, 415, { error: "Read status requires JSON." });
+      }
+      const { threads } = await readBody(req);
+      acknowledgeThreads(threads);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/manage") {
+      if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
+        return sendJson(res, 415, { error: "Thread actions require JSON." });
+      }
+      await changeThread(await readBody(req));
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/push/vapid") {
+      sendJson(res, 200, { publicKey: getVapidPublicKey(), subscribers: subscriptionCount() });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/push/subscribe") {
+      const sub = await readBody(req);
+      const count = addSubscription(sub);
+      sendJson(res, 200, { ok: true, subscribers: count });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/push/unsubscribe") {
+      const body = await readBody(req);
+      const count = removeSubscription(body.endpoint);
+      sendJson(res, 200, { ok: true, subscribers: count });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/threads/chat") {
+      const provider = url.searchParams.get("provider") || "claude";
+      let id = url.searchParams.get("id") || "";
+      let cwd = url.searchParams.get("cwd") || "";
+      const file = url.searchParams.get("file") || "";
+      let tmux = url.searchParams.get("tmux") || "";
+      const before = url.searchParams.get("before");
+      if (before !== null) {
+        if (provider !== "codex" || !UUID.test(id)) throw new Error("Invalid history request.");
+        sendJson(res, 200, readCodexChat(id, 40, before));
+        return;
+      }
+
+      if (id.startsWith("run:")) {
+        sendJson(res, 200, readDelegatedRunChat(id.slice(4), provider));
+        return;
+      }
+
+      const isTempId = !id || id.startsWith("tmux:");
+      if (isTempId && !tmux && id.startsWith("tmux:")) {
+        tmux = id.slice("tmux:".length);
+      }
+
+      let resolvedTitle = "";
+      if (isTempId && tmux) {
+        const liveByTmux = findSessionIdsByTmuxPanes(listPanePids());
+        const live = liveByTmux.get(tmux);
+        const meta = getSessionMeta(tmux);
+        if (live?.sessionId) {
+          id = live.sessionId;
+          if (live.cwd && !cwd) cwd = live.cwd;
+          if (live.title) resolvedTitle = live.title;
+        } else if (meta?.sessionId) {
+          id = meta.sessionId;
+          if (meta.cwd && !cwd) cwd = meta.cwd;
+          if (meta.title && meta.title !== tmux) resolvedTitle = meta.title;
+        }
+      }
+
+      const hasRealId = Boolean(id && !id.startsWith("tmux:"));
+      let chat = hasRealId
+        ? readUnifiedChat({ provider, sessionId: id, cwd, filePath: file, maxMessages: 40 })
+        : { supported: false, messages: [] };
+
+      if (!chat.supported && tmux && ["claude", "codex", "agy"].includes(provider)) {
+        const meta = getSessionMeta(tmux) || {};
+        const fmtM = formatModelAndEffort(provider, meta.model, meta.effort);
+        chat = {
+          supported: true,
+          provider,
+          model: fmtM.model || meta.model || null,
+          effort: fmtM.effort || meta.effort || null,
+          modelLabel: fmtM.label || "",
+          updatedAtMs: Date.now(),
+          busy: false,
+          messages: [],
+          children: [],
+          pendingSession: true,
+        };
+      }
+
+      let readyAtMs = chat.readyAtMs || null;
+      let threadState = null;
+      if (hasRealId) {
+        const all = discoverAllMacSessions();
+        const found = all.find((t) => t.provider === provider && t.id === id);
+        threadState = found || null;
+        if (found && provider !== "codex") readyAtMs = found.readyAtMs || null;
+        const title = readThreadTitle({ provider, sessionId: id, cwd, messages: chat.messages || [] });
+        resolvedTitle = found?.title || title || resolvedTitle;
+        if (title && (provider === "codex" || /^New .*session$/.test(resolvedTitle))) resolvedTitle = title;
+      }
+
+      const qRes = buildThreadQueue({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux, chat });
+      const busy =
+        provider === "codex"
+          ? Boolean(chat.busy && (threadState?.status === "active" || qRes.tmuxName))
+          : threadState?.liveState === "busy";
+      sendJson(res, 200, {
+        ...chat,
+        readyAtMs,
+        sessionId: hasRealId ? id : undefined,
+        title: resolvedTitle || undefined,
+        tmuxName: qRes.tmuxName,
+        queued: qRes.queued,
+        busy,
+      });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/ensure") {
+      const body = await readBody(req);
+      sendJson(res, 200, ensureThreadTmux(body));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/queue-now") {
+      const body = await readBody(req);
+      const ensured = ensureThreadTmux(body);
+      const ok = sendQueuedImmediately(body.provider || "agy", ensured.name);
+      sendJson(res, 200, { ok, tmuxName: ensured.name });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/send") {
+      const body = await readBody(req);
+      const ensured = ensureThreadTmux(body);
+      if (ensured.created && (body.provider !== "codex" || body.key)) {
+        await new Promise((r) => setTimeout(r, 1400));
+      }
+      if (body.key) {
+        sendKey(ensured.name, body.key);
+      } else {
+        const text = String(body.text ?? "");
+        const pressEnter = body.enter !== false;
+        let submitKey = "Enter";
+        if (pressEnter && body.provider === "codex" && UUID.test(body.sessionId || "")) {
+          if (readCodexChat(body.sessionId, 1).busy) submitKey = "Tab";
+        }
+        await sendText(ensured.name, text, pressEnter, pressEnter ? body.provider : undefined, submitKey);
+        if (text.trim() && body.enter !== false) {
+          recordHubQueued({ sessionId: body.sessionId, tmuxName: ensured.name, text });
+        }
+      }
+      sendJson(res, 200, { ok: true, tmuxName: ensured.name });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/transcribe") {
+      const body = await readBody(req, 40 * 1024 * 1024);
+      const result = await transcribeAudioDataUrl(body.dataUrl);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/upload") {
+      const body = await readBody(req, 18 * 1024 * 1024);
+      const match = String(body.dataUrl || "").match(/^data:image\/([a-z0-9+.-]+)(?:;[^,]*)?;base64,(.+)$/i);
+      if (!match) {
+        throw new Error("Invalid image format.");
+      }
+      const rawType = match[1].toLowerCase().replace(/[^a-z0-9]/g, "");
+      const extMap = { jpeg: "jpg", jpg: "jpg", png: "png", webp: "webp", gif: "gif", heic: "heic", heif: "heif", tiff: "tiff" };
+      const ext = extMap[rawType] || "png";
+      const uploadsDir = dataPath("uploads");
+      fs.mkdirSync(uploadsDir, { recursive: true, mode: 0o700 });
+      const fileName = `img-${Date.now()}.${ext}`;
+      const filePath = path.join(uploadsDir, fileName);
+      fs.writeFileSync(filePath, Buffer.from(match[2], "base64"));
+      sendJson(res, 200, { ok: true, name: fileName, path: filePath });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/files/attach") {
+      if (req.headers["content-type"] !== "application/octet-stream") {
+        return sendJson(res, 415, { error: "Invalid file upload." });
+      }
+      res.setHeader("cache-control", "no-store");
+      sendJson(res, 200, await storeUploadedFile(req));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/model") {
+      const body = await readBody(req);
+      const provider = body.provider;
+      const model = body.model || "";
+      const effort = body.effort || "";
+      if (!provider || !body.sessionId) {
+        throw new Error("Missing provider or sessionId.");
+      }
+      const resTmux = resumeExternalSession({
+        provider,
+        sessionId: body.sessionId,
+        name: body.tmuxName || `${provider}-${String(body.sessionId).slice(0, 6)}`,
+        cwd: body.cwd,
+        title: body.title,
+        model,
+        effort,
+        forceRestart: true,
+      });
+      const fmtM = formatModelAndEffort(provider, model, effort);
+      sendJson(res, 200, {
+        ok: true,
+        tmuxName: resTmux.name,
+        model: fmtM.model,
+        effort: fmtM.effort,
+        modelLabel: fmtM.label,
+      });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/sessions") {
+      const body = await readBody(req);
+      const created = createSession({
+        name: body.name,
+        preset: body.preset,
+        provider: body.provider,
+        model: body.model,
+        effort: body.effort,
+        cwd: body.cwd,
+      });
+      sendJson(res, 201, created);
+      return;
+    }
+
+    const resizeMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/resize$/);
+    if (req.method === "POST" && resizeMatch) {
+      const name = decodeURIComponent(resizeMatch[1]);
+      const body = await readBody(req);
+      sendJson(res, 200, resizeSession(name, body.cols, body.rows));
+      return;
+    }
+
+    const streamMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stream$/);
+    if (req.method === "GET" && streamMatch) {
+      const name = decodeURIComponent(streamMatch[1]);
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+
+      let lastContent = null;
+      const push = () => {
+        try {
+          const content = capturePane(name, 250);
+          if (content !== lastContent) {
+            lastContent = content;
+            res.write(`data: ${JSON.stringify({ content })}\n\n`);
+          }
+        } catch {
+          res.write(`event: error\ndata: ${JSON.stringify({ error: "Session no longer exists" })}\n\n`);
+          clearInterval(timer);
+          res.end();
+        }
+      };
+
+      push();
+      const timer = setInterval(push, 450);
+      req.on("close", () => clearInterval(timer));
+      return;
+    }
+
+    const deleteMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (req.method === "DELETE" && deleteMatch) {
+      const name = decodeURIComponent(deleteMatch[1]);
+      killSession(name);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    sendJson(res, 404, { error: "Not found" });
+  } catch (err) {
+    sendJson(res, 400, { error: err.message });
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`agent-hub listening on http://127.0.0.1:${PORT}`);
+  startCompletionWatcher(() => buildUnifiedThreads());
+});

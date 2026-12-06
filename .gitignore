@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+*.log
+*.tmp
+.token
+.vapid.json
+state.json
+session-meta.json
+hidden-threads.json
+queue-state.json
+thread-activity.json
+push-subs.json
+cache.json
+usage-cache.json
+uploads/
+trash/
+*.before-*
