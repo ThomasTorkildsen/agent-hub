@@ -898,8 +898,8 @@ html.kb-open #screen-thread {
 }
 .cli-status {
   display: flex;
-  align-items: baseline;
-  gap: 7px;
+  align-items: center;
+  gap: 8px;
   padding: 2px 0;
   font-size: 13.5px;
   line-height: 1.4;
@@ -907,10 +907,21 @@ html.kb-open #screen-thread {
 }
 .cli-glyph {
   flex: none;
-  font-size: 13px;
-  line-height: 1;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #e07a5f;
   animation: pulse 1.6s ease-in-out infinite;
+}
+.cli-glyph svg {
+  width: 11px;
+  height: 11px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
 }
 .cli-status[data-provider="codex"] .cli-glyph,
 .cli-status[data-provider="codex"] .cli-status-verb { color: #64d2ff; }
@@ -3321,7 +3332,7 @@ function formatElapsedText(startMs) {
         metaHtml = '(<span id="work-elapsed">' + esc(elapsed) + '</span>)';
       }
       html += '<div class="cli-status" id="live-status-row" data-provider="' + esc(prov) + '">' +
-        '<span class="cli-glyph" aria-hidden="true">✳</span>' +
+        '<span class="cli-glyph" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M6 1.2v9.6M1.8 3.6l8.4 4.8M10.2 3.6L1.8 8.4"/></svg></span>' +
         '<span class="cli-status-text">' +
         '<span class="cli-status-verb" id="live-status-verb">' + esc(liveStatusVerb) + '</span>' +
         '<span class="cli-status-meta" id="live-status-meta">' + metaHtml + '</span>' +

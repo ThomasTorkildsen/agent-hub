@@ -200,14 +200,28 @@ function cleanToolLine(name, input) {
   if (lower === "toolsearch") {
     const q = unquoteArg(inp.query);
     if (q) {
-      const mcpSel = q.match(/^select:mcp__([^_]+(?:[-_][^_]+)*)__(.+)$/);
-      if (mcpSel) {
-        const srv = cleanMcpServer(mcpSel[1]);
-        let act = mcpSel[2];
-        if (srv && act.toLowerCase().startsWith(`${srv.toLowerCase()}_`)) act = act.slice(srv.length + 1);
-        return `Loaded ${srv} (${act.replace(/[_-]+/g, " ").trim().slice(0, 36)})`;
+      const cleanedParts = q
+        .replace(/^select:/i, "")
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const servers = new Set();
+      const actions = [];
+      for (const part of cleanedParts) {
+        const mcpSel = part.match(/^mcp__([^_]+(?:[-_][^_]+)*)__(.+)$/);
+        if (mcpSel) {
+          const srv = cleanMcpServer(mcpSel[1]);
+          servers.add(srv);
+          let act = mcpSel[2];
+          if (srv && act.toLowerCase().startsWith(`${srv.toLowerCase()}_`)) act = act.slice(srv.length + 1);
+          actions.push(act.replace(/[_-]+/g, " ").trim());
+        } else {
+          actions.push(part.replace(/[_-]+/g, " ").trim());
+        }
       }
-      return `Loaded tools (${q.replace(/^select:/i, "").slice(0, 40)})`;
+      const srvLabel = servers.size === 1 ? [...servers][0] : "tools";
+      const actLabel = actions.join(", ").slice(0, 44);
+      return actLabel ? `Loaded ${srvLabel} (${actLabel})` : `Loaded ${srvLabel}`;
     }
     return "Loaded tools";
   }
