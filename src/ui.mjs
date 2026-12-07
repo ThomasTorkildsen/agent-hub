@@ -2330,7 +2330,7 @@ function renderThreadGroup(s, idx) {
     '<div class="row-main">' +
       '<div class="row-top"><span class="row-title">' + esc(s.title) + '</span>' +
       (s.working ? WORKING : '') +
-      '<span class="row-time">' + ago(s.updatedAtMs) + '</span></div>' +
+      (isLive ? '' : '<span class="row-time">' + ago(s.updatedAtMs) + '</span>') + '</div>' +
       (sub ? '<div class="row-sub">' + esc(sub) + '</div>' : '') +
     '</div>' + CHEV + '</button></div>';
 
@@ -2345,7 +2345,7 @@ function renderThreadGroup(s, idx) {
         '<div class="sub-main"><div class="sub-title">' + esc(k.title) + '</div>' +
         (kSub ? '<div class="sub-sub">' + esc(kSub) + '</div>' : '') +
         '</div>' + (k.status === 'active' ? WORKING : '') +
-        '<span class="row-time">' + ago(k.updatedAtMs) + '</span>' + CHEV + '</button>';
+        (k.status === 'active' ? '' : '<span class="row-time">' + ago(k.updatedAtMs) + '</span>') + CHEV + '</button>';
     }
     out += '</div>';
   }

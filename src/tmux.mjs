@@ -112,19 +112,20 @@ export function listSessions() {
     const out = runTmux([
       "list-sessions",
       "-F",
-      "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_command}\t#{pane_current_path}",
+      "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{session_created}\t#{pane_current_command}\t#{pane_current_path}",
     ]);
     return out
       .trim()
       .split("\n")
       .filter(Boolean)
       .map((line) => {
-        const [name, windows, attached, activity, command, cwd] = line.split("\t");
+        const [name, windows, attached, activity, created, command, cwd] = line.split("\t");
         return {
           name,
           windows: Number(windows) || 1,
           attached: Number(attached) > 0,
           activityMs: (Number(activity) || 0) * 1000,
+          createdMs: (Number(created) || 0) * 1000,
           command: command || "zsh",
           cwd: (cwd || "").replace(os.homedir(), "~"),
         };

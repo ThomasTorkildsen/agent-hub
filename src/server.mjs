@@ -690,6 +690,7 @@ function buildUnifiedThreads({ force = false } = {}) {
       }
       thread.tmuxName = hit.name;
       thread.status = "active";
+      if (!thread.startedAtMs && hit.createdMs) thread.startedAtMs = hit.createdMs;
       const paneInfo = inspectLivePane(thread.provider, hit.name);
       if (paneInfo.queued.length > 0) thread.queuedCount = paneInfo.queued.length;
       if (paneInfo.working !== null) {
@@ -741,6 +742,7 @@ function buildUnifiedThreads({ force = false } = {}) {
       cwd: shortProject(meta?.cwd || s.cwd),
       rawCwd: meta?.cwd || s.cwd,
       status: "active",
+      startedAtMs: s.createdMs || 0,
       liveState: paneInfo.working ? "busy" : "idle",
       paneWorking: paneInfo.working,
       queuedCount: paneInfo.queued.length || 0,
@@ -777,6 +779,9 @@ function buildUnifiedThreads({ force = false } = {}) {
   return result.sort((a, b) => {
     if (a.status === "active" && b.status !== "active") return -1;
     if (b.status === "active" && a.status !== "active") return 1;
+    if (a.status === "active" && b.status === "active") {
+      return (a.startedAtMs || 0) - (b.startedAtMs || 0) || String(a.id || "").localeCompare(String(b.id || ""));
+    }
     return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
   });
 }
