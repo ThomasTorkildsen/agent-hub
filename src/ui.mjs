@@ -4852,6 +4852,34 @@ async function fetchUsage(force = false) {
           });
         }
       }
+      const bankedCredits = Array.isArray(p.bankedResets?.credits) ? p.bankedResets.credits : [];
+      if (bankedCredits.length) {
+        for (let ci = 0; ci < bankedCredits.length; ci += 1) {
+          const parts = fmtResetParts(bankedCredits[ci].expiresAt);
+          if (!parts) continue;
+          const label = bankedCredits.length > 1 ? 'Banked reset #' + (ci + 1) + ' expires' : 'Banked reset expires';
+          upcoming.push({
+            providerId: p.id,
+            providerName: p.name,
+            labels: [label],
+            ms: parts.ms,
+            rem: parts.rem,
+            stamp: parts.stamp,
+          });
+        }
+      } else if (p.bankedResets?.nextExpiresAt) {
+        const parts = fmtResetParts(p.bankedResets.nextExpiresAt);
+        if (parts) {
+          upcoming.push({
+            providerId: p.id,
+            providerName: p.name,
+            labels: ['Banked reset expires'],
+            ms: parts.ms,
+            rem: parts.rem,
+            stamp: parts.stamp,
+          });
+        }
+      }
     }
     upcoming.sort((a, b) => a.ms - b.ms);
     if (upcoming.length) {
@@ -4886,8 +4914,24 @@ async function fetchUsage(force = false) {
       if (p.bankedResets) {
         const avail = p.bankedResets.available || 0;
         const active = p.bankedResets.applicableNow || 0;
+        const credits = Array.isArray(p.bankedResets.credits) ? p.bankedResets.credits : [];
+        const baseSub = active > 0 ? active + ' usable now' : 'Available in reserve';
+        const nextExp = fmtResetParts(p.bankedResets.nextExpiresAt || credits[0]?.expiresAt);
+        const subLine = nextExp ? baseSub + ' · expires ' + nextExp.stamp + ' (' + nextExp.rem + ')' : baseSub;
+        let extraExpHtml = '';
+        if (credits.length > 1) {
+          const extraLines = [];
+          for (let ci = 0; ci < credits.length; ci += 1) {
+            const ep = fmtResetParts(credits[ci].expiresAt);
+            if (!ep) continue;
+            extraLines.push('#' + (ci + 1) + ' expires ' + ep.stamp + ' (' + ep.rem + ')');
+          }
+          if (extraLines.length > 1) {
+            extraExpHtml = '<div class="usage-sub">' + esc(extraLines.join(' · ')) + '</div>';
+          }
+        }
         html += '<div class="usage-row"><div class="usage-top">' + logoHtml(p.id, false) +
-          '<div class="usage-meta"><div class="usage-name">Banked resets</div><div class="usage-sub">' + (active > 0 ? active + ' usable now' : 'Available in reserve') + '</div></div>' +
+          '<div class="usage-meta"><div class="usage-name">Banked resets</div><div class="usage-sub">' + esc(subLine) + '</div>' + extraExpHtml + '</div>' +
           '<span class="usage-val blue">' + avail + '</span></div></div>';
       }
     }

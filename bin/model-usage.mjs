@@ -30,8 +30,11 @@ for (const provider of data.providers) {
     );
   }
   if (provider.bankedResets) {
+    const expRem = formatTimeRemaining(provider.bankedResets.nextExpiresAt);
+    const expClock = formatResetClock(provider.bankedResets.nextExpiresAt);
+    const expText = expRem ? `  expires in ${expRem} (${expClock})` : "";
     console.log(
-      `  ${"Banked resets".padEnd(26)} ${provider.bankedResets.available} available (${provider.bankedResets.applicableNow} usable now)`,
+      `  ${"Banked resets".padEnd(26)} ${provider.bankedResets.available} available (${provider.bankedResets.applicableNow} usable now)${expText}`,
     );
   }
 }

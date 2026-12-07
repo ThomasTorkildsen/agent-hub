@@ -244,16 +244,30 @@ async function fetchCodex(previousCache) {
     };
     if (accountId) headers["ChatGPT-Account-Id"] = accountId;
 
-    const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const [res, creditsRes] = await Promise.all([
+      fetch("https://chatgpt.com/backend-api/wham/usage", {
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }),
+      fetch("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", {
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }).catch(() => null),
+    ]);
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
 
     const data = await res.json();
+    let creditsData = null;
+    if (creditsRes && creditsRes.ok) {
+      try {
+        creditsData = await creditsRes.json();
+      } catch {
+        creditsData = null;
+      }
+    }
     const windows = [];
 
     const primary = data.rate_limit?.primary_window;
@@ -293,12 +307,26 @@ async function fetchCodex(previousCache) {
     }
 
     const resetCredits = data.rate_limit_reset_credits;
-    const bankedResets = resetCredits
-      ? {
-          available: resetCredits.available_count ?? 0,
-          applicableNow: resetCredits.applicable_available_count ?? 0,
-        }
-      : null;
+    const availableCredits = Array.isArray(creditsData?.credits)
+      ? creditsData.credits
+          .filter((c) => c && c.status === "available")
+          .map((c) => ({
+            id: c.id || null,
+            title: c.title || "Full reset",
+            grantedAt: c.granted_at || null,
+            expiresAt: c.expires_at || null,
+          }))
+          .sort((a, b) => (Date.parse(a.expiresAt || "") || Infinity) - (Date.parse(b.expiresAt || "") || Infinity))
+      : [];
+    const bankedResets =
+      resetCredits || availableCredits.length > 0
+        ? {
+            available: resetCredits?.available_count ?? availableCredits.length,
+            applicableNow: resetCredits?.applicable_available_count ?? 0,
+            nextExpiresAt: availableCredits[0]?.expiresAt || null,
+            credits: availableCredits,
+          }
+        : null;
 
     const extraUsage = data.credits
       ? {
