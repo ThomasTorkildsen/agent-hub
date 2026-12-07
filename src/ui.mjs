@@ -479,27 +479,27 @@ html.kb-open #screen-thread {
   flex-direction: column;
 }
 .tb-section + .tb-section {
-  margin-top: 6px;
-  border-top: 0.5px solid var(--sep);
+  margin-top: 10px;
 }
 .tb-sec-head {
   appearance: none;
   border: 0;
-  background: transparent;
+  border-top: 0.5px solid var(--sep);
+  border-bottom: 0.5px solid var(--sep);
+  background: rgba(255, 255, 255, 0.038);
   width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px 16px 6px;
-  color: var(--text-2);
-  font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  letter-spacing: 0.015em;
+  padding: 9px 16px;
+  color: #d4d4d8;
+  font: 600 12.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  letter-spacing: 0.01em;
   text-align: left;
   cursor: pointer;
 }
-.tb-section:first-child .tb-sec-head { padding-top: 12px; }
-.tb-section.collapsed .tb-sec-head { padding-bottom: 12px; }
-.tb-sec-head:active { opacity: 0.7; }
+.tb-section:first-child .tb-sec-head { border-top: 0; }
+.tb-sec-head:active { background: rgba(255, 255, 255, 0.075); }
 .tb-status-icon {
   width: 14px;
   height: 14px;
@@ -512,7 +512,7 @@ html.kb-open #screen-thread {
 .tb-sec-title {
   flex: 1;
   min-width: 0;
-  color: var(--text-2);
+  color: #d4d4d8;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -520,24 +520,40 @@ html.kb-open #screen-thread {
 .tb-sec-count {
   flex: none;
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-3);
 }
 .tb-sec-chev {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
   stroke: var(--text-3);
   fill: none;
   stroke-width: 2.2;
   stroke-linecap: round;
   stroke-linejoin: round;
   flex: none;
-  transition: transform 150ms ease;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tb-section.collapsed .tb-sec-chev { transform: rotate(-90deg); }
-.tb-sec-body { display: block; }
-.tb-section.collapsed .tb-sec-body { display: none; }
+.tb-sec-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+.tb-section.collapsed .tb-sec-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+.tb-sec-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tb-sec-body, .tb-sec-chev { transition: none; }
+}
 .tb-proj-head {
   display: flex;
   align-items: center;
@@ -2543,6 +2559,7 @@ function renderThreadGroup(s, idx) {
 let groupByProject = localStorage.getItem('ah_group_by_project') === '1';
 let recentOpen = localStorage.getItem('ah_recent_open') === '1';
 let collapsedLanes = new Set();
+let sectionAnimUntil = 0;
 try {
   const savedLanes = JSON.parse(localStorage.getItem('ah_collapsed_lanes') || '[]');
   if (Array.isArray(savedLanes)) collapsedLanes = new Set(savedLanes);
@@ -2562,17 +2579,30 @@ window.toggleProjectGrouping = () => {
   renderThreads();
 };
 
-function toggleLaneCollapse(laneKey) {
+function toggleLaneCollapse(laneKey, btnEl) {
+  let nextCollapsed = false;
   if (laneKey === 'recent') {
     recentOpen = !recentOpen;
+    nextCollapsed = !recentOpen;
     try { localStorage.setItem('ah_recent_open', recentOpen ? '1' : '0'); } catch {}
-    renderThreads();
-    return;
+  } else {
+    if (collapsedLanes.has(laneKey)) {
+      collapsedLanes.delete(laneKey);
+      nextCollapsed = false;
+    } else {
+      collapsedLanes.add(laneKey);
+      nextCollapsed = true;
+    }
+    try { localStorage.setItem('ah_collapsed_lanes', JSON.stringify([...collapsedLanes])); } catch {}
   }
-  if (collapsedLanes.has(laneKey)) collapsedLanes.delete(laneKey);
-  else collapsedLanes.add(laneKey);
-  try { localStorage.setItem('ah_collapsed_lanes', JSON.stringify([...collapsedLanes])); } catch {}
-  renderThreads();
+  const section = btnEl ? btnEl.closest('section.tb-section') : null;
+  if (section) {
+    sectionAnimUntil = Date.now() + 260;
+    section.classList.toggle('collapsed', nextCollapsed);
+    btnEl.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
+  } else {
+    renderThreads();
+  }
 }
 
 function laneKindForThread(s) {
@@ -2594,7 +2624,7 @@ function laneKindForThread(s) {
 }
 
 function laneOrder(lane) {
-  if (lane.kind === 'other') return -1;
+  if (lane.kind === 'other') return 8;
   if (lane.kind === 'unknown') return 7;
   if (lane.type === 'triage') return 0;
   if (lane.type === 'backlog') return 1;
@@ -2757,7 +2787,7 @@ function renderActiveRow(s, idx) {
 }
 
 function renderThreads() {
-  if (rowSwipe) return;
+  if (rowSwipe || Date.now() < sectionAnimUntil) return;
   syncProjectGroupBtn();
   const hiddenFilter = document.getElementById('hidden-filter');
   hiddenFilter.hidden = filter !== 'hidden' && !threads.some((thread) => thread.hidden);
@@ -2806,12 +2836,12 @@ function renderThreads() {
       const isCollapsed = collapsedLanes.has(lane.key);
       const colCls = isCollapsed ? ' collapsed' : '';
       html += '<section class="tb-section' + colCls + '">' +
-        '<button type="button" class="tb-sec-head" data-lane-toggle="' + esc(lane.key) + '">' +
+        '<button type="button" class="tb-sec-head" data-lane-toggle="' + esc(lane.key) + '" aria-expanded="' + (isCollapsed ? 'false' : 'true') + '">' +
           linearStatusIconHtml(lane) +
           '<span class="tb-sec-title">' + esc(lane.title) + '</span>' +
           '<span class="tb-sec-count">' + lane.items.length + '</span>' +
           '<svg class="tb-sec-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
-        '</button><div class="tb-sec-body">';
+        '</button><div class="tb-sec-body"><div class="tb-sec-clip">';
 
       if (groupByProject && lane.kind !== 'other') {
         const projMap = new Map();
@@ -2836,7 +2866,7 @@ function renderThreads() {
       } else {
         for (const s of lane.items) html += renderActiveRow(s, threads.indexOf(s));
       }
-      html += '</div></section>';
+      html += '</div></div></section>';
     }
   }
 
@@ -2844,14 +2874,14 @@ function renderThreads() {
     const recentCollapsed = !recentOpen && activeList.length > 0;
     const recentIcon = '<span class="tb-status-icon" style="color:var(--text-3)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><polyline points="8 4.8 8 8.2 10.3 9.6"/></svg></span>';
     html += '<section class="tb-section' + (recentCollapsed ? ' collapsed' : '') + '">' +
-      '<button type="button" class="tb-sec-head" data-lane-toggle="recent">' +
+      '<button type="button" class="tb-sec-head" data-lane-toggle="recent" aria-expanded="' + (recentCollapsed ? 'false' : 'true') + '">' +
         recentIcon +
         '<span class="tb-sec-title">Recent</span>' +
         '<span class="tb-sec-count">' + recentList.length + '</span>' +
         '<svg class="tb-sec-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
-      '</button><div class="tb-sec-body">';
+      '</button><div class="tb-sec-body"><div class="tb-sec-clip">';
     for (const s of recentList) html += renderThreadGroup(s, threads.indexOf(s));
-    html += '</div></section>';
+    html += '</div></div></section>';
   }
   if (!activeList.length && !recentList.length) {
     html = '<div class="empty-msg">No threads yet.</div>';
@@ -2863,7 +2893,7 @@ threadsBody.addEventListener('click', (e) => {
   if (e.target.closest('a')) return;
   const laneBtn = e.target.closest('button[data-lane-toggle]');
   if (laneBtn) {
-    toggleLaneCollapse(laneBtn.dataset.laneToggle);
+    toggleLaneCollapse(laneBtn.dataset.laneToggle, laneBtn);
     return;
   }
   const closeAction = e.target.closest('button[data-close-idx]');
