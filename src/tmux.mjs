@@ -384,6 +384,333 @@ export function extractQueuedFromPane(provider, name) {
   }
 }
 
+const STREAM_CHROME_RE =
+  /^(?:[·✢✳✶✻✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+|※\s+|⎿\s+Tip:|Kopier(?:\s+utkast\s+\[-\])?$|Press\s+up\s+to\s+edit|esc\s+to\s+cancel|ctrl\+o\s+to\s+expand)/i;
+const CLAUDE_TOOL_HEAD_RE =
+  /^(?:(?:Read|Edit|Write|Bash|Glob|Grep|Agent|Task|WebFetch|WebSearch|Update|Search|List|Explore)\s*\(|(?:Called|Ran|Explored|Edited|Compacted)\b)/;
+const CODEX_STATUS_HEAD_RE = /^(?:Queued follow-up|Messages to be submitted|Working\b|Ran\b|Explored\b|Edited\b|Thinking\b)/i;
+
+function trimPaneBottomChrome(lines) {
+  let end = lines.length;
+  while (end > 0 && !lines[end - 1].trim()) end -= 1;
+
+  const searchFrom = Math.max(0, end - 18);
+  let promptIdx = -1;
+  for (let i = end - 1; i >= searchFrom; i -= 1) {
+    if (/^\s*[❯>›](?:\s|$)/.test(lines[i])) {
+      promptIdx = i;
+      break;
+    }
+  }
+  if (promptIdx > 0) {
+    end = promptIdx;
+    if (end > 0 && /^[─━]{16,}$/.test(lines[end - 1].trim())) end -= 1;
+  }
+
+  while (end > 0) {
+    const trimmed = lines[end - 1].trim();
+    if (!trimmed || STREAM_CHROME_RE.test(trimmed) || /^[─━]{16,}$/.test(trimmed)) {
+      end -= 1;
+      continue;
+    }
+    break;
+  }
+  return lines.slice(0, end);
+}
+
+function sliceCurrentTurn(provider, bodyLines) {
+  let promptRe = /^❯\s+\S/;
+  if (provider === "agy") promptRe = /^>\s+\S/;
+  else if (provider === "codex") promptRe = /^›\s+\S/;
+
+  let userIdx = -1;
+  for (let i = bodyLines.length - 1; i >= 0; i -= 1) {
+    if (promptRe.test(bodyLines[i])) {
+      userIdx = i;
+      break;
+    }
+  }
+  if (userIdx < 0) return bodyLines.slice(-45);
+
+  let start = userIdx + 1;
+  while (start < bodyLines.length) {
+    const line = bodyLines[start];
+    if (!line.trim()) {
+      start += 1;
+      break;
+    }
+    if (/^[⏺•○●]/.test(line)) break;
+    start += 1;
+  }
+  return bodyLines.slice(start);
+}
+
+export function extractStreamingFromPane(provider, name) {
+  if (!name || !["claude", "codex", "agy"].includes(provider)) return "";
+  try {
+    validateSessionName(name);
+    const rawLines = capturePlainPane(name, 90).split("\n").map((l) => l.replace(/\s+$/, ""));
+    const bodyLines = trimPaneBottomChrome(rawLines);
+    if (!bodyLines.length) return "";
+    const turnLines = sliceCurrentTurn(provider, bodyLines);
+    if (!turnLines.length) return "";
+
+    if (provider === "claude") {
+      let blockStart = -1;
+      for (let i = turnLines.length - 1; i >= 0; i -= 1) {
+        const m = turnLines[i].match(/^⏺\s+(.+)$/);
+        if (!m) continue;
+        if (CLAUDE_TOOL_HEAD_RE.test(m[1].trim())) continue;
+        const nextLine = turnLines[i + 1] || "";
+        if (/^\s*⎿/.test(nextLine)) continue;
+        blockStart = i;
+        break;
+      }
+      if (blockStart < 0) return "";
+      const out = [turnLines[blockStart].replace(/^⏺\s+/, "")];
+      for (let i = blockStart + 1; i < turnLines.length; i += 1) {
+        const line = turnLines[i];
+        const trimmed = line.trim();
+        if (trimmed && (/^[⏺✻※]/.test(trimmed) || /^·\s+\S/.test(trimmed) || /^\s*⎿/.test(line) || STREAM_CHROME_RE.test(trimmed))) {
+          break;
+        }
+        out.push(line.replace(/^  /, ""));
+      }
+      return out.join("\n").trim().slice(0, 12000);
+    }
+
+    if (provider === "agy") {
+      let out = [];
+      for (const line of turnLines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          if (out.length) out.push("");
+          continue;
+        }
+        if (/^[○●]\s+/.test(trimmed) || /^[─━]{16,}$/.test(trimmed)) {
+          out = [];
+          continue;
+        }
+        if (STREAM_CHROME_RE.test(trimmed)) break;
+        if (line.startsWith("  ")) {
+          out.push(line.slice(2));
+        }
+      }
+      return out.join("\n").trim().slice(0, 12000);
+    }
+
+    if (provider === "codex") {
+      let blockStart = -1;
+      for (let i = turnLines.length - 1; i >= 0; i -= 1) {
+        const m = turnLines[i].match(/^•\s+(.+)$/);
+        if (!m) continue;
+        if (CODEX_STATUS_HEAD_RE.test(m[1].trim())) continue;
+        blockStart = i;
+        break;
+      }
+      if (blockStart < 0) return "";
+      const out = [turnLines[blockStart].replace(/^•\s+/, "")];
+      for (let i = blockStart + 1; i < turnLines.length; i += 1) {
+        const line = turnLines[i];
+        const trimmed = line.trim();
+        if (trimmed && (/^•\s+/.test(trimmed) || STREAM_CHROME_RE.test(trimmed))) break;
+        out.push(line.replace(/^  /, ""));
+      }
+      return out.join("\n").trim().slice(0, 12000);
+    }
+
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+const INTERACTIVE_FOOTER_RE =
+  /(?:enter\s+to\s+(?:select|confirm|submit)|press\s+enter\s+to\s+confirm|tab\/arrow\s+keys\s+to\s+navigate|esc\s+to\s+cancel\s*·\s*tab|space\s+to\s+(?:select|toggle)|↑\/↓\s+to\s+(?:navigate|move|select)|arrow\s+keys\s+to\s+navigate)/i;
+
+function isCustomOptionLabel(label) {
+  return /^(?:type\s+something|other|custom|write\s+(?:your\s+own|something)|tell\s+(?:claude|codex|antigravity)|chat\s+about\s+this)/i.test(
+    String(label || "").trim(),
+  );
+}
+
+export function extractInteractivePromptFromPane(provider, name) {
+  if (!name || !["claude", "codex", "agy"].includes(provider)) return null;
+  try {
+    validateSessionName(name);
+    const rawLines = capturePlainPane(name, 50).split("\n").map((l) => l.replace(/\s+$/, ""));
+    let end = rawLines.length;
+    while (end > 0 && !rawLines[end - 1].trim()) end -= 1;
+    if (end < 3) return null;
+
+    const tailStart = Math.max(0, end - 8);
+    let footerIdx = -1;
+    for (let i = end - 1; i >= tailStart; i -= 1) {
+      if (INTERACTIVE_FOOTER_RE.test(rawLines[i])) {
+        footerIdx = i;
+        break;
+      }
+    }
+    if (footerIdx < 0) return null;
+
+    const windowStart = Math.max(0, footerIdx - 34);
+    const block = rawLines.slice(windowStart, footerIdx);
+
+    const options = [];
+    let firstOptionIdx = -1;
+    let multiSelect = false;
+
+    for (let i = 0; i < block.length; i += 1) {
+      const line = block[i];
+      const numMatch = line.match(/^\s*([❯>›●])?\s*(\d+)\.\s+(?:\[([ xX✓])\]\s+)?(.+)$/);
+      if (numMatch) {
+        if (firstOptionIdx < 0) firstOptionIdx = i;
+        if (numMatch[3] !== undefined) multiSelect = true;
+        const label = numMatch[4].trim();
+        options.push({
+          index: options.length,
+          number: Number(numMatch[2]),
+          label,
+          description: "",
+          selected: Boolean(numMatch[1]),
+          checked: Boolean(numMatch[3] && numMatch[3].trim()),
+          isCustom: isCustomOptionLabel(label) && !/^chat\s+about\s+this/i.test(label),
+        });
+        continue;
+      }
+      if (options.length > 0) {
+        const trimmed = line.trim();
+        if (!trimmed || /^[─━]{12,}$/.test(trimmed)) continue;
+        if (/^\s{2,}\S/.test(line) && !/^\s*[❯>›●]/.test(line)) {
+          const cur = options[options.length - 1];
+          cur.description = cur.description ? `${cur.description} ${trimmed}` : trimmed;
+        }
+      }
+    }
+
+    if (options.length === 0) {
+      for (let i = 0; i < block.length; i += 1) {
+        const m = block[i].match(/^\s*([❯>›●])\s+(?:\[([ xX✓])\]\s+)?(.+)$/);
+        if (!m) continue;
+        if (firstOptionIdx < 0) firstOptionIdx = i;
+        if (m[2] !== undefined) multiSelect = true;
+        const label = m[3].trim();
+        options.push({
+          index: options.length,
+          number: options.length + 1,
+          label,
+          description: "",
+          selected: true,
+          checked: Boolean(m[2] && m[2].trim()),
+          isCustom: isCustomOptionLabel(label),
+        });
+        for (let j = i + 1; j < block.length; j += 1) {
+          const sib = block[j];
+          const trimmed = sib.trim();
+          if (!trimmed || /^[─━]{12,}$/.test(trimmed)) break;
+          if (/^\s{2,4}(?:\[([ xX✓])\]\s+)?\S/.test(sib)) {
+            const cb = sib.match(/^\s+(?:\[([ xX✓])\]\s+)?(.+)$/);
+            if (cb) {
+              if (cb[1] !== undefined) multiSelect = true;
+              const sLabel = cb[2].trim();
+              options.push({
+                index: options.length,
+                number: options.length + 1,
+                label: sLabel,
+                description: "",
+                selected: false,
+                checked: Boolean(cb[1] && cb[1].trim()),
+                isCustom: isCustomOptionLabel(sLabel),
+              });
+            }
+          }
+        }
+        break;
+      }
+    }
+
+    if (options.length < 1) return null;
+
+    let selectedIndex = options.findIndex((o) => o.selected);
+    if (selectedIndex < 0) selectedIndex = 0;
+
+    let topCut = 0;
+    for (let i = firstOptionIdx - 1; i >= 0; i -= 1) {
+      if (/^[─━]{16,}$/.test(block[i].trim())) {
+        topCut = i + 1;
+        break;
+      }
+    }
+
+    let tabs = "";
+    const questionLines = [];
+    for (let i = topCut; i < firstOptionIdx; i += 1) {
+      const cleaned = block[i].replace(/^\s*[│|]\s?/, "").trim();
+      if (!cleaned) continue;
+      if (!tabs && /[←→□✓☑☐]/.test(cleaned) && questionLines.length === 0) {
+        tabs = cleaned;
+        continue;
+      }
+      questionLines.push(cleaned);
+    }
+
+    const question = questionLines.join(" ").replace(/\s+/g, " ").trim();
+    if (!question && options.length < 2) return null;
+
+    return {
+      tabs,
+      question: question || "Action required",
+      footer: rawLines[footerIdx].trim(),
+      multiSelect,
+      selectedIndex,
+      options,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function respondToInteractivePrompt(
+  name,
+  { provider = "claude", action = "select", targetIndex = 0, currentIndex = 0, multiSelect = false, customText = "" } = {},
+) {
+  validateSessionName(name);
+  if (action === "cancel") {
+    runTmux(["send-keys", "-t", name, "Escape"]);
+    return { ok: true };
+  }
+  if (action === "submit") {
+    runTmux(["send-keys", "-t", name, "Enter"]);
+    return { ok: true };
+  }
+  const delta = Number(targetIndex) - Number(currentIndex);
+  const key = delta >= 0 ? "Down" : "Up";
+  const steps = Math.min(20, Math.abs(delta));
+  for (let i = 0; i < steps; i += 1) {
+    runTmux(["send-keys", "-t", name, key]);
+    await delay(45);
+  }
+  if (customText && String(customText).trim()) {
+    const clean = String(customText).replace(/\r\n?/g, " ").trim();
+    if (provider !== "claude") {
+      runTmux(["send-keys", "-t", name, "Enter"]);
+      await delay(90);
+    }
+    const bufName = `ah-q-${process.pid}-${Date.now()}`;
+    execFileSync(TMUX, ["load-buffer", "-b", bufName, "-"], {
+      input: clean,
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 5000,
+    });
+    runTmux(["paste-buffer", "-p", "-d", "-b", bufName, "-t", name]);
+    await delay(100);
+    runTmux(["send-keys", "-t", name, "Enter"]);
+    return { ok: true };
+  }
+  runTmux(["send-keys", "-t", name, multiSelect ? "Space" : "Enter"]);
+  return { ok: true };
+}
+
 const SHELL_COMMANDS = new Set(["zsh", "bash", "sh", "fish", "dash", "tcsh", "ksh"]);
 
 function providerDisplayName(provider) {

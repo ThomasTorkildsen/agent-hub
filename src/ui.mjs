@@ -758,6 +758,106 @@ html.kb-open #screen-thread {
 .msg-copy:active { background: var(--surface-2); color: var(--text); }
 .msg-copy.copied { color: var(--ok); }
 .msg-copy svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.stream-caret {
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 1.5px;
+  background: var(--text-2);
+  animation: caret-blink 0.9s steps(2, start) infinite;
+}
+@keyframes caret-blink { 50% { opacity: 0.15; } }
+.prompt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--sep-strong);
+  flex: 0 0 auto;
+}
+.prompt-tabs {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prompt-q {
+  font-size: 14.5px;
+  line-height: 1.42;
+  font-weight: 500;
+  color: var(--text);
+}
+.prompt-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.prompt-opt {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 0.5px solid var(--sep-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  min-height: 44px;
+}
+.prompt-opt:active { opacity: 0.72; }
+.prompt-opt.active { border-color: rgba(10, 132, 255, 0.7); background: rgba(10, 132, 255, 0.14); }
+.prompt-opt.checked { border-color: rgba(48, 209, 88, 0.7); background: rgba(48, 209, 88, 0.12); }
+.prompt-opt-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.prompt-opt-num {
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.prompt-opt-desc {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-2);
+  padding-left: 18px;
+}
+.prompt-custom-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 2px;
+}
+.prompt-custom-row input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 0.5px solid var(--sep-strong);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font: 15px/1.25 -apple-system, sans-serif;
+}
+.prompt-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.prompt-foot .s-btn { padding: 8px 13px; font-size: 13px; }
 .msg.user .msg-bubble code {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
@@ -1688,7 +1788,13 @@ let activeTurnStartMs = null;
 let activeBusyTick = null;
 let sendingQueuedNow = false;
 let chatTimer = null;
+let chatPollInFlight = false;
 let lastChatSig = '';
+let lastBaseSig = '';
+let lastStreamingText = '';
+let activeInteractivePrompt = null;
+let activeCustomPromptIdx = null;
+let respondingPrompt = false;
 let es = null;
 let autoFollow = true;
 
@@ -2210,9 +2316,28 @@ async function fetchThreads(force = false) {
 
 function stopLive() {
   if (es) { es.close(); es = null; }
-  if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
+  if (chatTimer) { clearTimeout(chatTimer); chatTimer = null; }
   if (activeBusyTick) { clearInterval(activeBusyTick); activeBusyTick = null; }
   activeTurnStartMs = null;
+  chatPollInFlight = false;
+  lastBaseSig = '';
+  lastStreamingText = '';
+  activeInteractivePrompt = null;
+  activeCustomPromptIdx = null;
+  respondingPrompt = false;
+}
+
+function scheduleChatPoll(delayMs = null) {
+  if (chatTimer) { clearTimeout(chatTimer); chatTimer = null; }
+  if (!openItem || !chatSupported) return;
+  const fast = lastChatBusy || pendingEcho.length > 0 || Boolean(lastStreamingText) || Boolean(activeInteractivePrompt);
+  const nextMs = delayMs !== null ? delayMs : (fast ? 450 : 2000);
+  chatTimer = setTimeout(async () => {
+    chatTimer = null;
+    if (!openItem || !chatSupported) return;
+    if (viewMode === 'chat') await pollThreadChat();
+    if (openItem && chatSupported) scheduleChatPoll();
+  }, nextMs);
 }
 
 function activeScroller() {
@@ -2465,9 +2590,7 @@ async function openThread(item, parents = []) {
   if (chatSupported) {
     await pollThreadChat();
     if (openItem !== current) return;
-    chatTimer = setInterval(() => {
-      if (openItem && viewMode === 'chat') pollThreadChat();
-    }, 2000);
+    scheduleChatPoll();
   }
 }
 
@@ -2602,8 +2725,9 @@ window.loadOlderCodexHistory = async () => {
 };
 
 async function pollThreadChat() {
-  if (!openItem || !['claude', 'codex', 'agy'].includes(openItem.provider)) return;
+  if (!openItem || !['claude', 'codex', 'agy'].includes(openItem.provider) || chatPollInFlight) return;
   const item = openItem;
+  chatPollInFlight = true;
   try {
     const q = new URLSearchParams({
       provider: openItem.provider || '',
@@ -2699,14 +2823,37 @@ async function pollThreadChat() {
     const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
     const lastToolsCount = msgs.length && msgs[msgs.length - 1].tools ? msgs[msgs.length - 1].tools.length : 0;
     const lastTextLen = msgs.length && msgs[msgs.length - 1].text ? msgs[msgs.length - 1].text.length : 0;
-    const sig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, lastTextLen, data.currentTool, data.currentActivity, isBusy, Boolean(data.pendingSession), data.updatedAtMs, qSig, codexHistory?.cursor]);
+    const streamingText = String(data.streamingText || '');
+    const promptObj = data.interactivePrompt || null;
+    const promptSig = promptObj
+      ? JSON.stringify([promptObj.tabs, promptObj.question, promptObj.selectedIndex, promptObj.multiSelect, promptObj.options.map((o) => [o.label, o.checked])])
+      : '';
+    if (!promptObj) activeCustomPromptIdx = null;
+    const baseSig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, lastTextLen, data.currentTool, data.currentActivity, isBusy, Boolean(data.pendingSession), data.updatedAtMs, qSig, codexHistory?.cursor, promptSig, activeCustomPromptIdx]);
+    const sig = baseSig + '|' + streamingText.length + '|' + streamingText.slice(-48);
     activeTurnStartMs = isBusy ? (data.turnStartedAtMs || activeTurnStartMs || Date.now()) : null;
+    activeInteractivePrompt = promptObj;
     if (!isBusy && activeBusyTick) {
       clearInterval(activeBusyTick);
       activeBusyTick = null;
     }
     if (sig === lastChatSig) { markVisibleThreadRead(); return; }
+
+    if (baseSig === lastBaseSig && streamingText && lastStreamingText) {
+      const streamBubble = document.getElementById('streaming-bubble');
+      if (streamBubble) {
+        lastChatSig = sig;
+        lastStreamingText = streamingText;
+        streamBubble.innerHTML = renderMdLite(streamingText) + '<span class="stream-caret" aria-hidden="true"></span>';
+        scrollToBottom(false);
+        markVisibleThreadRead();
+        return;
+      }
+    }
+
     lastChatSig = sig;
+    lastBaseSig = baseSig;
+    lastStreamingText = streamingText;
     messageCopyTexts = [];
 
     let html = codexHistory?.cursor ? '<button type="button" class="s-btn load-history" onclick="loadOlderCodexHistory()">Load older messages</button>' : '';
@@ -2735,6 +2882,35 @@ async function pollThreadChat() {
     }
     for (const item of sendingItems) {
       html += '<div class="msg user sending"><div class="msg-bubble">' + renderMdLite(item.text) + '</div>' + copyButtonHtml(item.text) + '</div>';
+    }
+    if (streamingText) {
+      html += '<div class="msg assistant streaming"><div class="msg-bubble" id="streaming-bubble">' + renderMdLite(streamingText) + '<span class="stream-caret" aria-hidden="true"></span></div></div>';
+    }
+    if (promptObj) {
+      html += '<div class="prompt-card" id="interactive-prompt">';
+      if (promptObj.tabs) {
+        html += '<div class="prompt-tabs">' + esc(promptObj.tabs) + '</div>';
+      }
+      html += '<div class="prompt-q">' + renderInlineMd(promptObj.question) + '</div><div class="prompt-opts">';
+      for (const opt of promptObj.options) {
+        const cls = 'prompt-opt' + (opt.selected ? ' active' : '') + (opt.checked ? ' checked' : '');
+        const prefix = promptObj.multiSelect ? (opt.checked ? '☑' : '☐') : (opt.number + '.');
+        html += '<button type="button" class="' + cls + '" onclick="handleInteractiveOption(' + opt.index + ')"' + (respondingPrompt ? ' disabled' : '') + '>' +
+          '<div class="prompt-opt-head"><span class="prompt-opt-num">' + esc(prefix) + '</span><span>' + esc(opt.label) + '</span></div>' +
+          (opt.description ? '<div class="prompt-opt-desc">' + esc(opt.description) + '</div>' : '') +
+          '</button>';
+        if (activeCustomPromptIdx === opt.index) {
+          html += '<div class="prompt-custom-row">' +
+            '<input type="text" id="prompt-custom-input" placeholder="Type your answer..." autocomplete="off">' +
+            '<button type="button" class="s-btn primary" onclick="submitCustomPromptOption(' + opt.index + ')">Send</button>' +
+            '</div>';
+        }
+      }
+      html += '</div><div class="prompt-foot">';
+      if (promptObj.multiSelect) {
+        html += '<button type="button" class="s-btn primary" onclick="respondInteractivePrompt({ action: \\'submit\\' })">Submit</button>';
+      }
+      html += '<button type="button" class="s-btn" onclick="respondInteractivePrompt({ action: \\'cancel\\' })">Cancel</button></div></div>';
     }
     if (isBusy) {
       const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
@@ -2773,6 +2949,10 @@ async function pollThreadChat() {
       sendingQueuedNow = false;
     }
     chatEl.innerHTML = html || '<div class="empty-msg">No messages yet.</div>';
+    if (activeCustomPromptIdx !== null) {
+      const customInp = document.getElementById('prompt-custom-input');
+      if (customInp) customInp.focus();
+    }
     if (codexHistory?.anchor) {
       const { position, top } = codexHistory.anchor;
       const message = chatEl.querySelector('[data-history-position="' + position + '"]');
@@ -2782,8 +2962,76 @@ async function pollThreadChat() {
       scrollToBottom(false);
     }
     markVisibleThreadRead();
-  } catch {}
+  } catch {} finally {
+    chatPollInFlight = false;
+  }
 }
+
+window.handleInteractiveOption = (idx) => {
+  const promptObj = activeInteractivePrompt;
+  if (!promptObj || respondingPrompt) return;
+  const opt = promptObj.options.find((o) => o.index === idx);
+  if (!opt) return;
+  if (opt.isCustom) {
+    activeCustomPromptIdx = activeCustomPromptIdx === idx ? null : idx;
+    lastChatSig = '';
+    lastBaseSig = '';
+    void pollThreadChat();
+    return;
+  }
+  void respondInteractivePrompt({
+    action: 'select',
+    targetIndex: idx,
+    currentIndex: promptObj.selectedIndex,
+    multiSelect: promptObj.multiSelect,
+  });
+};
+
+window.submitCustomPromptOption = (idx) => {
+  const inp = document.getElementById('prompt-custom-input');
+  const val = inp ? inp.value.trim() : '';
+  if (!val || !activeInteractivePrompt) return;
+  const curIdx = activeInteractivePrompt.selectedIndex;
+  activeCustomPromptIdx = null;
+  void respondInteractivePrompt({
+    action: 'select',
+    targetIndex: idx,
+    currentIndex: curIdx,
+    multiSelect: false,
+    customText: val,
+  });
+};
+
+window.respondInteractivePrompt = async (opts) => {
+  if (!openItem || respondingPrompt) return;
+  respondingPrompt = true;
+  for (const b of chatEl.querySelectorAll('#interactive-prompt button')) b.disabled = true;
+  try {
+    const r = await fetch('/api/threads/prompt-respond', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tmuxName: openItem.tmuxName,
+        provider: openItem.provider,
+        sessionId: openItem.id,
+        cwd: openItem.rawCwd,
+        title: openItem.title,
+        ...opts,
+      }),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      alert(err.error || 'Could not respond to prompt.');
+    }
+  } catch {
+    alert('Could not respond to prompt.');
+  } finally {
+    respondingPrompt = false;
+    lastChatSig = '';
+    lastBaseSig = '';
+    scheduleChatPoll(260);
+  }
+};
 
 window.sendQueuedNow = async (btn) => {
   if (!openItem || sendingQueuedNow) return;
@@ -3106,7 +3354,7 @@ function startAudioPipeline(session, stream) {
         }
         const rms = Math.sqrt(energy / input.length);
         const now = Date.now();
-        if (rms > 0.012 || peak > 0.04) {
+        if (rms > 0.004 || peak > 0.015) {
           session.lastSpeechAtMs = now;
           session.batchHasSpeech = true;
         }
@@ -3115,7 +3363,7 @@ function startAudioPipeline(session, stream) {
         session.pcmSamples += int16.length;
 
         const batchSec = session.pcmSamples / 16000;
-        const silenceMs = now - (session.lastSpeechAtMs || session.batchStartedAtMs);
+        const silenceMs = session.lastSpeechAtMs ? (now - session.lastSpeechAtMs) : 0;
         if ((batchSec >= 10 && silenceMs >= 450) || batchSec >= 20) {
           flushPcmBatch(session, false);
         }
@@ -3185,7 +3433,6 @@ function flushPcmBatch(session, isFinal) {
   session.batchHasSpeech = false;
 
   if (totalSamples < minSamples) return;
-  if (!isFinal && !hadSpeech) return;
 
   const wavBlob = encodeWavFromInt16(chunks, totalSamples, 16000);
   session.pendingBatches = (session.pendingBatches || 0) + 1;
@@ -3975,7 +4222,7 @@ async function sendThreadMessage(item, text) {
       chatEl.appendChild(status);
     }
     scrollToBottom(true);
-    setTimeout(pollThreadChat, 500);
+    scheduleChatPoll(350);
   }
 }
 

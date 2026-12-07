@@ -40,13 +40,16 @@ import { acknowledgeThreads, readAt } from "./thread-activity.mjs";
 import {
   capturePane,
   createSession,
+  extractInteractivePromptFromPane,
   extractQueuedFromPane,
+  extractStreamingFromPane,
   getSessionMeta,
   killSession,
   listPanePids,
   listPresets,
   listSessions,
   resizeSession,
+  respondToInteractivePrompt,
   restartFreshSession,
   resumeExternalSession,
   sendKey,
@@ -215,6 +218,41 @@ function hasSavedConversation({ provider, sessionId, cwd }) {
   if (provider === "codex") return Boolean(readCodexChat(sid, 1).supported);
   if (provider === "agy") return Boolean(readUnifiedChat({ provider: "agy", sessionId: sid, cwd, maxMessages: 1 }).supported);
   return false;
+}
+
+let chatMacCache = { at: 0, list: [] };
+
+function getCachedMacSessions() {
+  const now = Date.now();
+  if (now - chatMacCache.at < 1800 && chatMacCache.list.length > 0) {
+    return chatMacCache.list;
+  }
+  const list = discoverAllMacSessions();
+  chatMacCache = { at: now, list };
+  return list;
+}
+
+function normalizeStreamCompare(text) {
+  return String(text || "")
+    .replace(/[*_`~#>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function dedupeStreamingText(rawStreaming, messages) {
+  const clean = String(rawStreaming || "").trim();
+  if (!clean) return "";
+  const normStream = normalizeStreamCompare(clean);
+  if (normStream.length < 3) return "";
+  const lastAssistant = [...(messages || [])].reverse().find((m) => m.role === "assistant" && m.text);
+  if (lastAssistant) {
+    const normLast = normalizeStreamCompare(lastAssistant.text);
+    if (normLast && (normLast === normStream || normLast.includes(normStream) || normLast.endsWith(normStream.slice(-80)))) {
+      return "";
+    }
+  }
+  return clean;
 }
 
 function resolveLiveTmuxName({ provider, sessionId, tmuxName }) {
@@ -867,7 +905,7 @@ const server = http.createServer(async (req, res) => {
       let readyAtMs = chat.readyAtMs || null;
       let threadState = null;
       if (hasRealId) {
-        const all = discoverAllMacSessions();
+        const all = getCachedMacSessions();
         const found = all.find((t) => t.provider === provider && t.id === id);
         threadState = found || null;
         if (found && provider !== "codex") readyAtMs = found.readyAtMs || null;
@@ -886,6 +924,13 @@ const server = http.createServer(async (req, res) => {
         busy = Boolean(chat.busy && liveTmux);
       }
       const qRes = buildThreadQueue({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux, chat, isBusy: busy });
+      const interactivePrompt = liveTmux ? extractInteractivePromptFromPane(provider, liveTmux) : null;
+      const hasSending = qRes.queued.some((item) => item.state === "sending");
+      const rawStreaming =
+        !interactivePrompt && (busy || hasSending) && liveTmux ? extractStreamingFromPane(provider, liveTmux) : "";
+      const streamingText = dedupeStreamingText(rawStreaming, chat.messages);
+      if (streamingText) busy = true;
+      if (interactivePrompt) busy = false;
       sendJson(res, 200, {
         ...chat,
         readyAtMs,
@@ -893,6 +938,8 @@ const server = http.createServer(async (req, res) => {
         title: resolvedTitle || undefined,
         tmuxName: qRes.tmuxName,
         queued: qRes.queued,
+        streamingText,
+        interactivePrompt,
         busy,
       });
       return;
@@ -909,6 +956,27 @@ const server = http.createServer(async (req, res) => {
       const ensured = ensureThreadTmux(body);
       const ok = sendQueuedImmediately(body.provider || "agy", ensured.name);
       sendJson(res, 200, { ok, tmuxName: ensured.name });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/threads/prompt-respond") {
+      const body = await readBody(req);
+      const ensured = ensureThreadTmux(body);
+      const currentPrompt = extractInteractivePromptFromPane(body.provider || "claude", ensured.name);
+      const currentIndex =
+        currentPrompt && Number.isInteger(currentPrompt.selectedIndex)
+          ? currentPrompt.selectedIndex
+          : Number(body.currentIndex) || 0;
+      const multiSelect = currentPrompt ? Boolean(currentPrompt.multiSelect) : Boolean(body.multiSelect);
+      await respondToInteractivePrompt(ensured.name, {
+        provider: body.provider || "claude",
+        action: body.action || "select",
+        targetIndex: Number(body.targetIndex) || 0,
+        currentIndex,
+        multiSelect,
+        customText: body.customText || "",
+      });
+      sendJson(res, 200, { ok: true, tmuxName: ensured.name });
       return;
     }
 
