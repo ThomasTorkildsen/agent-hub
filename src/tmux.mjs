@@ -311,18 +311,19 @@ function readCodexQueuePreview(lines) {
   return items;
 }
 
+const SENDING_TO_AGENT_LINE_RE =
+  /^\s*(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾•●▸▹▶]\s*)?sending\s+to\s+agent(?:\.{3}|…)?\s*$/i;
+const QUEUE_CUE_LINE_RE =
+  /^\s*(?:[❯>›▸▹▶•]?\s*)?(?:press\s+up\s+to\s+edit\s+queued\s+messages?|edit\s+queued\s+messages?|ctrl\+x\s+ctrl\+s\s+to\s+send\s+now|alt\+m\s+to\s+send\s+immediately|tab\s+to\s+queue|\d+\s+queued\s+messages?)|\(\s*(?:alt\+m\s+to\s+send\s+immediately|press\s+up\s+to\s+edit|tab\s+to\s+queue)/i;
+
 function extractQueuedFromLines(provider, lines) {
   const trimmedLines = [...lines];
   while (trimmedLines.length > 0 && !trimmedLines[trimmedLines.length - 1].trim()) trimmedLines.pop();
   const tail = trimmedLines.slice(-28);
   if (tail.length === 0) return [];
-  const tailJoined = tail.join("\n");
-  const isSendingToAgent = /sending\s+to\s+agent/i.test(tailJoined);
-  const hasQueueCue =
-    isSendingToAgent ||
-    /queued\s+message|edit\s+queued|alt\+m\s+to\s+send\s+immediately|ctrl\+x\s+ctrl\+s\s+to\s+send\s+now|tab\s+to\s+queue/i.test(
-      tailJoined,
-    );
+  const cueWindow = tail.slice(-14);
+  const isSendingToAgent = cueWindow.some((l) => SENDING_TO_AGENT_LINE_RE.test(l));
+  const hasQueueCue = isSendingToAgent || cueWindow.some((l) => QUEUE_CUE_LINE_RE.test(l));
 
   const items = [];
   if (provider === "agy" && hasQueueCue) {
@@ -632,8 +633,8 @@ export function inspectLivePane(provider, name) {
     const status = hasInteractivePrompt ? null : extractLiveStatusFromLines(provider, rawLines);
     const queued =
       provider === "codex" ? readCodexQueuePreview(rawLines) : extractQueuedFromLines(provider, rawLines);
-    const sendingNow = queued.some((item) => item.sendingNow) || /sending\s+to\s+agent/i.test(rawLines.slice(-18).join("\n"));
-    const working = !hasInteractivePrompt && Boolean(status || sendingNow);
+    const sendingNow = queued.some((item) => item.sendingNow);
+    const working = !hasInteractivePrompt && Boolean(status);
     return { queued, status, working, hasInteractivePrompt, sendingNow };
   } catch {
     return { queued: [], status: null, working: null, hasInteractivePrompt: false, sendingNow: false };
