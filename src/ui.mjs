@@ -858,6 +858,85 @@ html.kb-open #screen-thread {
   gap: 8px;
 }
 .prompt-foot .s-btn { padding: 8px 13px; font-size: 13px; }
+.live-work {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+  flex: 0 0 auto;
+}
+.live-work-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+.live-work-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-work-elapsed {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.live-work-toggle {
+  appearance: none;
+  border: 0;
+  border-top: 0.5px solid var(--sep);
+  background: transparent;
+  width: 100%;
+  padding: 7px 0 1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  cursor: pointer;
+  text-align: left;
+  min-height: 30px;
+}
+.live-work-toggle:active { opacity: 0.7; }
+.live-work-latest {
+  flex: 1;
+  min-width: 0;
+  font: 12px/1.3 var(--mono);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-work-count {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.live-work-toggle .chev { transition: transform 150ms ease; }
+.live-work.open .live-work-toggle .chev { transform: rotate(90deg); }
+.live-work-steps {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 170px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 0 2px 10px;
+  border-left: 1px solid var(--sep-strong);
+  font: 11.5px/1.4 var(--mono);
+  color: var(--text-2);
+}
+.live-work.open .live-work-steps { display: flex; }
+.live-work-steps .tool-step:last-child { color: var(--text); }
 .msg.user .msg-bubble code {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
@@ -1792,6 +1871,7 @@ let chatPollInFlight = false;
 let lastChatSig = '';
 let lastBaseSig = '';
 let lastStreamingText = '';
+let liveWorkOpen = false;
 let activeInteractivePrompt = null;
 let activeCustomPromptIdx = null;
 let respondingPrompt = false;
@@ -2322,6 +2402,7 @@ function stopLive() {
   chatPollInFlight = false;
   lastBaseSig = '';
   lastStreamingText = '';
+  liveWorkOpen = false;
   activeInteractivePrompt = null;
   activeCustomPromptIdx = null;
   respondingPrompt = false;
@@ -2821,16 +2902,42 @@ async function pollThreadChat() {
     }
 
     const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
-    const lastToolsCount = msgs.length && msgs[msgs.length - 1].tools ? msgs[msgs.length - 1].tools.length : 0;
-    const lastTextLen = msgs.length && msgs[msgs.length - 1].text ? msgs[msgs.length - 1].text.length : 0;
+    const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+    const activeAssistantIdx = isBusy && lastMsg && lastMsg.role === 'assistant' ? msgs.length - 1 : -1;
+    const activeTools = activeAssistantIdx >= 0 && Array.isArray(lastMsg.tools) ? lastMsg.tools : [];
+    const lastTextLen = lastMsg && lastMsg.text ? lastMsg.text.length : 0;
     const streamingText = String(data.streamingText || '');
+    const liveTitle = String(data.liveActivity || data.currentActivity || '').trim() || 'Working';
     const promptObj = data.interactivePrompt || null;
     const promptSig = promptObj
       ? JSON.stringify([promptObj.tabs, promptObj.question, promptObj.selectedIndex, promptObj.multiSelect, promptObj.options.map((o) => [o.label, o.checked])])
       : '';
     if (!promptObj) activeCustomPromptIdx = null;
-    const baseSig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, lastTextLen, data.currentTool, data.currentActivity, isBusy, Boolean(data.pendingSession), data.updatedAtMs, qSig, codexHistory?.cursor, promptSig, activeCustomPromptIdx]);
-    const sig = baseSig + '|' + streamingText.length + '|' + streamingText.slice(-48);
+    if (!isBusy) liveWorkOpen = false;
+
+    const baseSig = JSON.stringify([
+      msgs.length,
+      lastMsg?.position,
+      lastTextLen,
+      activeAssistantIdx,
+      Boolean(streamingText),
+      activeTools.length > 0,
+      isBusy,
+      Boolean(data.pendingSession),
+      qSig,
+      codexHistory?.cursor,
+      promptSig,
+      activeCustomPromptIdx,
+    ]);
+    const liveSig = JSON.stringify([
+      streamingText.length,
+      streamingText.slice(-48),
+      liveTitle,
+      activeTools.length,
+      activeTools.at(-1) || '',
+      data.currentTool || '',
+    ]);
+    const sig = baseSig + '|' + liveSig;
     activeTurnStartMs = isBusy ? (data.turnStartedAtMs || activeTurnStartMs || Date.now()) : null;
     activeInteractivePrompt = promptObj;
     if (!isBusy && activeBusyTick) {
@@ -2839,12 +2946,41 @@ async function pollThreadChat() {
     }
     if (sig === lastChatSig) { markVisibleThreadRead(); return; }
 
-    if (baseSig === lastBaseSig && streamingText && lastStreamingText) {
-      const streamBubble = document.getElementById('streaming-bubble');
-      if (streamBubble) {
+    if (baseSig === lastBaseSig) {
+      let updatedInPlace = true;
+      if (streamingText) {
+        const streamBubble = document.getElementById('streaming-bubble');
+        if (streamBubble) {
+          streamBubble.innerHTML = renderMdLite(streamingText) + '<span class="stream-caret" aria-hidden="true"></span>';
+        } else {
+          updatedInPlace = false;
+        }
+      }
+      if (updatedInPlace && isBusy) {
+        const titleEl = document.getElementById('live-work-title');
+        if (titleEl) {
+          titleEl.textContent = liveTitle;
+        } else {
+          updatedInPlace = false;
+        }
+        if (updatedInPlace && activeTools.length > 0) {
+          const latestEl = document.getElementById('live-work-latest');
+          const countEl = document.getElementById('live-work-count');
+          const stepsEl = document.getElementById('live-work-steps');
+          if (latestEl && countEl && stepsEl) {
+            latestEl.textContent = activeTools[activeTools.length - 1] || data.currentTool || 'Tool call';
+            countEl.textContent = activeTools.length === 1 ? '1 step' : activeTools.length + ' steps';
+            const atBottom = stepsEl.scrollHeight - stepsEl.scrollTop - stepsEl.clientHeight < 24;
+            stepsEl.innerHTML = activeTools.map((step) => '<div class="tool-step">' + esc(step) + '</div>').join('');
+            if (atBottom) stepsEl.scrollTop = stepsEl.scrollHeight;
+          } else {
+            updatedInPlace = false;
+          }
+        }
+      }
+      if (updatedInPlace) {
         lastChatSig = sig;
         lastStreamingText = streamingText;
-        streamBubble.innerHTML = renderMdLite(streamingText) + '<span class="stream-caret" aria-hidden="true"></span>';
         scrollToBottom(false);
         markVisibleThreadRead();
         return;
@@ -2857,13 +2993,17 @@ async function pollThreadChat() {
     messageCopyTexts = [];
 
     let html = codexHistory?.cursor ? '<button type="button" class="s-btn load-history" onclick="loadOlderCodexHistory()">Load older messages</button>' : '';
-    for (const m of msgs) {
+    for (let mi = 0; mi < msgs.length; mi += 1) {
+      const m = msgs[mi];
+      const isActiveAssistant = mi === activeAssistantIdx;
+      const showToolsInline = !isActiveAssistant && m.tools && m.tools.length;
+      if (!m.text && !showToolsInline) continue;
       const position = Number.isInteger(m.position) ? ' data-history-position="' + m.position + '"' : '';
       html += '<div class="msg ' + m.role + '"' + position + '>';
       if (m.text) {
         html += '<div class="msg-bubble">' + renderMdLite(m.text) + '</div>';
       }
-      if (m.tools && m.tools.length) {
+      if (showToolsInline) {
         const latest = m.tools[m.tools.length - 1] || 'Tool call';
         const stepBadge = m.tools.length === 1 ? '1 step' : m.tools.length + ' steps';
         let stepsHtml = '';
@@ -2875,7 +3015,7 @@ async function pollThreadChat() {
           '<span class="tool-count">· ' + stepBadge + '</span>' + CHEV +
           '</summary><div class="tool-items">' + stepsHtml + '</div></details>';
       }
-      if (m.text) {
+      if (m.text && !isActiveAssistant) {
         html += copyButtonHtml(m.text);
       }
       html += '</div>';
@@ -2915,17 +3055,27 @@ async function pollThreadChat() {
     if (isBusy) {
       const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
       const fmtElapsed = elapsedSec >= 60 ? (Math.floor(elapsedSec / 60) + 'm ' + (elapsedSec % 60) + 's') : (elapsedSec + 's');
-      const liveAction = [data.currentActivity, data.currentTool].filter(Boolean)
-        .map((label) => '<div class="work-action">' + esc(label) + '</div>').join('');
-      html += '<div class="work-card">' +
-        '<div class="work-top"><i class="dot live"></i><span>Working</span><span class="work-elapsed" id="work-elapsed">· ' + fmtElapsed + '</span></div>' +
-        liveAction + '</div>';
+      let toolsSection = '';
+      if (activeTools.length > 0) {
+        const latestTool = activeTools[activeTools.length - 1] || data.currentTool || 'Tool call';
+        const stepBadge = activeTools.length === 1 ? '1 step' : activeTools.length + ' steps';
+        const stepsHtml = activeTools.map((step) => '<div class="tool-step">' + esc(step) + '</div>').join('');
+        toolsSection = '<button type="button" class="live-work-toggle" onclick="toggleLiveWork()">' +
+          '<span class="live-work-latest" id="live-work-latest">' + esc(latestTool) + '</span>' +
+          '<span class="live-work-count" id="live-work-count">' + stepBadge + '</span>' + CHEV +
+          '</button><div class="live-work-steps" id="live-work-steps">' + stepsHtml + '</div>';
+      }
+      html += '<div class="live-work' + (liveWorkOpen ? ' open' : '') + '" id="live-work-card">' +
+        '<div class="live-work-head"><i class="dot live"></i>' +
+        '<span class="live-work-title" id="live-work-title">' + esc(liveTitle) + '</span>' +
+        '<span class="live-work-elapsed" id="work-elapsed">' + fmtElapsed + '</span></div>' +
+        toolsSection + '</div>';
       if (!activeBusyTick) {
         activeBusyTick = setInterval(() => {
           const el = document.getElementById('work-elapsed');
           if (!el || !activeTurnStartMs) return;
           const s = Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000));
-          el.textContent = '· ' + (s >= 60 ? (Math.floor(s / 60) + 'm ' + (s % 60) + 's') : (s + 's'));
+          el.textContent = s >= 60 ? (Math.floor(s / 60) + 'm ' + (s % 60) + 's') : (s + 's');
         }, 1000);
       }
     } else if (sendingItems.length) {
@@ -2966,6 +3116,18 @@ async function pollThreadChat() {
     chatPollInFlight = false;
   }
 }
+
+window.toggleLiveWork = () => {
+  liveWorkOpen = !liveWorkOpen;
+  const card = document.getElementById('live-work-card');
+  if (card) {
+    card.classList.toggle('open', liveWorkOpen);
+    if (liveWorkOpen) {
+      const stepsEl = document.getElementById('live-work-steps');
+      if (stepsEl) stepsEl.scrollTop = stepsEl.scrollHeight;
+    }
+  }
+};
 
 window.handleInteractiveOption = (idx) => {
   const promptObj = activeInteractivePrompt;

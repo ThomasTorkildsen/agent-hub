@@ -41,6 +41,7 @@ import {
   capturePane,
   createSession,
   extractInteractivePromptFromPane,
+  extractLiveActivityFromPane,
   extractQueuedFromPane,
   extractStreamingFromPane,
   getSessionMeta,
@@ -243,16 +244,26 @@ function normalizeStreamCompare(text) {
 function dedupeStreamingText(rawStreaming, messages) {
   const clean = String(rawStreaming || "").trim();
   if (!clean) return "";
-  const normStream = normalizeStreamCompare(clean);
-  if (normStream.length < 3) return "";
   const lastAssistant = [...(messages || [])].reverse().find((m) => m.role === "assistant" && m.text);
-  if (lastAssistant) {
-    const normLast = normalizeStreamCompare(lastAssistant.text);
-    if (normLast && (normLast === normStream || normLast.includes(normStream) || normLast.endsWith(normStream.slice(-80)))) {
-      return "";
+  if (!lastAssistant) return clean;
+  const normLast = normalizeStreamCompare(lastAssistant.text);
+  if (!normLast) return clean;
+
+  const paragraphs = clean.split(/\n{2,}/);
+  const kept = [];
+  for (const para of paragraphs) {
+    const normPara = normalizeStreamCompare(para);
+    if (!normPara) continue;
+    if (kept.length === 0 && (normLast === normPara || normLast.includes(normPara))) {
+      continue;
     }
+    kept.push(para);
   }
-  return clean;
+  const result = kept.join("\n\n").trim();
+  const normResult = normalizeStreamCompare(result);
+  if (normResult.length < 3) return "";
+  if (normLast.endsWith(normResult.slice(-80))) return "";
+  return result;
 }
 
 function resolveLiveTmuxName({ provider, sessionId, tmuxName }) {
@@ -929,7 +940,9 @@ const server = http.createServer(async (req, res) => {
       const rawStreaming =
         !interactivePrompt && (busy || hasSending) && liveTmux ? extractStreamingFromPane(provider, liveTmux) : "";
       const streamingText = dedupeStreamingText(rawStreaming, chat.messages);
-      if (streamingText) busy = true;
+      const paneActivity =
+        !interactivePrompt && (busy || hasSending) && liveTmux ? extractLiveActivityFromPane(provider, liveTmux) : "";
+      if (streamingText || paneActivity) busy = true;
       if (interactivePrompt) busy = false;
       sendJson(res, 200, {
         ...chat,
@@ -939,6 +952,7 @@ const server = http.createServer(async (req, res) => {
         tmuxName: qRes.tmuxName,
         queued: qRes.queued,
         streamingText,
+        liveActivity: paneActivity || chat.currentActivity || "",
         interactivePrompt,
         busy,
       });

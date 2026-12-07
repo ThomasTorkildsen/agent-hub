@@ -387,8 +387,22 @@ export function extractQueuedFromPane(provider, name) {
 const STREAM_CHROME_RE =
   /^(?:[·✢✳✶✻✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+|※\s+|⎿\s+Tip:|Kopier(?:\s+utkast\s+\[-\])?$|Press\s+up\s+to\s+edit|esc\s+to\s+cancel|ctrl\+o\s+to\s+expand)/i;
 const CLAUDE_TOOL_HEAD_RE =
-  /^(?:(?:Read|Edit|Write|Bash|Glob|Grep|Agent|Task|WebFetch|WebSearch|Update|Search|List|Explore)\s*\(|(?:Called|Ran|Explored|Edited|Compacted)\b)/;
+  /^(?:(?:Read|Edit|Write|Bash|Glob|Grep|Agent|Task|WebFetch|WebSearch|Update|Search|List|Explore)\s*\(|(?:Calling|Called|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Exploring|Explored|Fetching|Fetched|Compacted)\b)/;
+const CLAUDE_ACTIVITY_LINE_RE =
+  /^(?:Calling|Called|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Exploring|Explored|Fetching|Fetched|Updating|Updated|Listing|Listed)\s+.+/;
 const CODEX_STATUS_HEAD_RE = /^(?:Queued follow-up|Messages to be submitted|Working\b|Ran\b|Explored\b|Edited\b|Thinking\b)/i;
+
+function isClaudeToolSummaryLine(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed) return false;
+  if (/^\s*⎿/.test(line) || /^·\s+/.test(trimmed)) return true;
+  if (CLAUDE_ACTIVITY_LINE_RE.test(trimmed)) {
+    return /(?:\.\.\.|…|\btimes?\b|\bcommands?\b|\bfiles?\b|\bpatterns?\b|\bsearches?\b|\bagents?\b|\btool\b|^Calling\s|^Called\s|^Running\s|^Ran\s|^Searched\s+for\s|^Searching\s+for\s|^Explored\s+\d)/i.test(
+      trimmed,
+    );
+  }
+  return false;
+}
 
 function trimPaneBottomChrome(lines) {
   let end = lines.length;
@@ -445,6 +459,65 @@ function sliceCurrentTurn(provider, bodyLines) {
   return bodyLines.slice(start);
 }
 
+export function extractLiveActivityFromPane(provider, name) {
+  if (!name || !["claude", "codex", "agy"].includes(provider)) return "";
+  try {
+    validateSessionName(name);
+    const rawLines = capturePlainPane(name, 45).split("\n").map((l) => l.replace(/\s+$/, ""));
+    const bodyLines = trimPaneBottomChrome(rawLines);
+    if (!bodyLines.length) return "";
+    const turnLines = sliceCurrentTurn(provider, bodyLines);
+    if (!turnLines.length) return "";
+
+    if (provider === "claude") {
+      for (let i = turnLines.length - 1; i >= Math.max(0, turnLines.length - 8); i -= 1) {
+        const line = turnLines[i];
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (/^·\s+/.test(trimmed)) continue;
+        if (isClaudeToolSummaryLine(line) && !/^\s*⎿/.test(line)) {
+          return trimmed.slice(0, 120);
+        }
+        const m = line.match(/^⏺\s+(.+)$/);
+        if (m) {
+          const nextLine = turnLines[i + 1] || "";
+          if (CLAUDE_TOOL_HEAD_RE.test(m[1].trim()) || /^\s*⎿/.test(nextLine)) {
+            return m[1].trim().slice(0, 120);
+          }
+          return "";
+        }
+      }
+      return "";
+    }
+
+    if (provider === "agy") {
+      for (let i = turnLines.length - 1; i >= Math.max(0, turnLines.length - 8); i -= 1) {
+        const trimmed = turnLines[i].trim();
+        if (!trimmed) continue;
+        const m = trimmed.match(/^[○●]\s+(.+)$/);
+        if (m) return m[1].replace(/\s*\(ctrl\+o[^)]*\)\s*$/i, "").trim().slice(0, 120);
+        if (turnLines[i].startsWith("  ")) return "";
+      }
+      return "";
+    }
+
+    if (provider === "codex") {
+      for (let i = turnLines.length - 1; i >= Math.max(0, turnLines.length - 8); i -= 1) {
+        const trimmed = turnLines[i].trim();
+        const m = trimmed.match(/^•\s+(.+)$/);
+        if (m && CODEX_STATUS_HEAD_RE.test(m[1].trim())) {
+          return m[1].trim().slice(0, 120);
+        }
+      }
+      return "";
+    }
+
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 export function extractStreamingFromPane(provider, name) {
   if (!name || !["claude", "codex", "agy"].includes(provider)) return "";
   try {
@@ -456,22 +529,33 @@ export function extractStreamingFromPane(provider, name) {
     if (!turnLines.length) return "";
 
     if (provider === "claude") {
-      let blockStart = -1;
+      let lastBlockStart = -1;
       for (let i = turnLines.length - 1; i >= 0; i -= 1) {
-        const m = turnLines[i].match(/^⏺\s+(.+)$/);
-        if (!m) continue;
-        if (CLAUDE_TOOL_HEAD_RE.test(m[1].trim())) continue;
-        const nextLine = turnLines[i + 1] || "";
-        if (/^\s*⎿/.test(nextLine)) continue;
-        blockStart = i;
-        break;
-      }
-      if (blockStart < 0) return "";
-      const out = [turnLines[blockStart].replace(/^⏺\s+/, "")];
-      for (let i = blockStart + 1; i < turnLines.length; i += 1) {
         const line = turnLines[i];
         const trimmed = line.trim();
-        if (trimmed && (/^[⏺✻※]/.test(trimmed) || /^·\s+\S/.test(trimmed) || /^\s*⎿/.test(line) || STREAM_CHROME_RE.test(trimmed))) {
+        if (!trimmed) continue;
+        if (isClaudeToolSummaryLine(line)) return "";
+        const m = line.match(/^⏺\s+(.+)$/);
+        if (m) {
+          const nextLine = turnLines[i + 1] || "";
+          if (CLAUDE_TOOL_HEAD_RE.test(m[1].trim()) || /^\s*⎿/.test(nextLine)) return "";
+          lastBlockStart = i;
+          break;
+        }
+      }
+      if (lastBlockStart < 0) return "";
+      const out = [turnLines[lastBlockStart].replace(/^⏺\s+/, "")];
+      for (let i = lastBlockStart + 1; i < turnLines.length; i += 1) {
+        const line = turnLines[i];
+        const trimmed = line.trim();
+        if (
+          trimmed &&
+          (/^[⏺✻※]/.test(trimmed) ||
+            /^·\s+\S/.test(trimmed) ||
+            /^\s*⎿/.test(line) ||
+            isClaudeToolSummaryLine(line) ||
+            STREAM_CHROME_RE.test(trimmed))
+        ) {
           break;
         }
         out.push(line.replace(/^  /, ""));
@@ -504,7 +588,7 @@ export function extractStreamingFromPane(provider, name) {
       for (let i = turnLines.length - 1; i >= 0; i -= 1) {
         const m = turnLines[i].match(/^•\s+(.+)$/);
         if (!m) continue;
-        if (CODEX_STATUS_HEAD_RE.test(m[1].trim())) continue;
+        if (CODEX_STATUS_HEAD_RE.test(m[1].trim())) return "";
         blockStart = i;
         break;
       }
