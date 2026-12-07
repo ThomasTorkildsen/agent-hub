@@ -243,6 +243,25 @@ export function createSession({ name, preset = "opus", provider, model, effort, 
   };
 }
 
+export function restartFreshSession({ provider, name, model, effort, cwd }) {
+  const safeName = name ? validateSessionName(name) : null;
+  if (safeName) {
+    try {
+      runTmux(["kill-session", "-t", `=${safeName}`]);
+    } catch {
+      // Ignore if session already exited.
+    }
+    saveSessionMeta(safeName, null);
+  }
+  return createSession({
+    name: safeName || undefined,
+    provider,
+    model,
+    effort,
+    cwd,
+  });
+}
+
 export function capturePane(name, historyLines = 250) {
   validateSessionName(name);
   return runTmux(["capture-pane", "-t", name, "-p", "-e", "-J", "-S", `-${historyLines}`]);
@@ -365,37 +384,80 @@ export function extractQueuedFromPane(provider, name) {
   }
 }
 
-async function waitForCodexInput(name) {
-  const deadline = Date.now() + 12_000;
-  const format = "#{pane_id}\t#{pane_current_command}\t#{bracket_paste_flag}\t#{pane_in_mode}";
+const SHELL_COMMANDS = new Set(["zsh", "bash", "sh", "fish", "dash", "tcsh", "ksh"]);
+
+function providerDisplayName(provider) {
+  if (provider === "claude") return "Claude";
+  if (provider === "codex") return "Codex";
+  if (provider === "agy") return "Antigravity";
+  return "Agent";
+}
+
+function isProviderCommand(provider, command) {
+  const cmd = String(command || "").trim().toLowerCase();
+  if (!cmd || SHELL_COMMANDS.has(cmd)) return false;
+  if (provider === "codex") return cmd === "codex";
+  if (provider === "agy") return cmd === "agy" || cmd === "node" || cmd === "python3";
+  if (provider === "claude") {
+    return cmd === "claude" || cmd === "node" || cmd === "python3" || /^\d+\.\d+/.test(cmd);
+  }
+  return true;
+}
+
+function lastPaneErrorLine(name) {
+  try {
+    const lines = capturePlainPane(name, 20)
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      if (/^[➜$%❯>]/.test(line)) continue;
+      if (line.length > 4) return line.slice(0, 140);
+    }
+  } catch {
+    // Ignore pane capture errors.
+  }
+  return "";
+}
+
+async function waitForAgentInput(name, provider) {
+  const label = providerDisplayName(provider);
+  const deadline = Date.now() + 15_000;
+  const format = "#{pane_id}\t#{pane_current_command}\t#{bracket_paste_flag}\t#{pane_in_mode}\t#{session_created}";
   while (Date.now() < deadline) {
-    const [paneId, command, bracketedPaste, inMode] = runTmux([
-      "display-message",
-      "-p",
-      "-t",
-      `=${name}:`,
-      format,
-    ])
-      .trim()
-      .split("\t");
-    if (!paneId) throw new Error("The Codex session is no longer open.");
-    if (command === "codex" && bracketedPaste === "1") {
-      if (inMode === "1") throw new Error("Exit copy mode in the Codex terminal before sending.");
+    let raw = "";
+    try {
+      raw = runTmux(["display-message", "-p", "-t", `=${name}:`, format]).trim();
+    } catch {
+      throw new Error(`The ${label} session is no longer open.`);
+    }
+    const [paneId, command, bracketedPaste, inMode, createdStr] = raw.split("\t");
+    if (!paneId) throw new Error(`The ${label} session is no longer open.`);
+    if (isProviderCommand(provider, command) && bracketedPaste === "1") {
+      if (inMode === "1") throw new Error(`Exit copy mode in the ${label} terminal before sending.`);
       return paneId;
+    }
+    const createdMs = (Number(createdStr) || 0) * 1000;
+    const cmdLower = String(command || "").trim().toLowerCase();
+    if (SHELL_COMMANDS.has(cmdLower) && createdMs > 0 && Date.now() - createdMs >= 4000) {
+      const detail = lastPaneErrorLine(name);
+      const suffix = detail ? ` (${detail})` : "";
+      throw new Error(`The ${label} session is not running${suffix}. Open raw terminal or start a new session.`);
     }
     await delay(100);
   }
-  throw new Error("Codex is not ready to receive input yet. Check the terminal and try again.");
+  throw new Error(`${label} is not ready to receive input yet. Check the terminal and try again.`);
 }
 
 export async function sendText(name, text, pressEnter = true, provider, submitKey = "Enter") {
   validateSessionName(name);
   const str = String(text ?? "").replace(/\r\n?/g, "\n");
   const codex = provider === "codex";
-  const target = codex ? await waitForCodexInput(name) : name;
+  const isAgent = provider === "claude" || provider === "codex" || provider === "agy";
+  const target = isAgent ? await waitForAgentInput(name, provider) : name;
   const isMultiline = str.includes("\n");
   if (str.length > 0) {
-    // Codex can absorb Enter into a burst of literal keystrokes. Paste the text as a single input event.
     if (codex || isMultiline) {
       const bufName = `ah-${process.pid}-${Date.now()}`;
       execFileSync(TMUX, ["load-buffer", "-b", bufName, "-"], {
@@ -405,10 +467,13 @@ export async function sendText(name, text, pressEnter = true, provider, submitKe
       });
       runTmux(["paste-buffer", "-p", "-d", "-b", bufName, "-t", target]);
       if (pressEnter && !codex) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 70);
+        await delay(70);
       }
     } else {
       runTmux(["send-keys", "-t", target, "-l", "--", str]);
+      if (pressEnter && isAgent) {
+        await delay(50);
+      }
     }
   }
   if (pressEnter) {

@@ -149,7 +149,8 @@ if (command === "link") {
       saveHubMeta(final, nextMeta);
       process.exit(0);
     }
-    await new Promise((r) => setTimeout(r, 2000));
+    const pollMs = Date.now() - startedAtMs < 30_000 ? 500 : 2000;
+    await new Promise((r) => setTimeout(r, pollMs));
   }
   process.exit(0);
 }

@@ -732,6 +732,7 @@ html.kb-open #screen-thread {
   background: var(--blue);
   color: #fff;
 }
+.msg.user.sending .msg-bubble { opacity: 0.78; }
 .msg.user .msg-bubble code {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
@@ -1595,10 +1596,13 @@ let workPreferenceKey = null;
 let viewMode = 'chat';
 let chatSupported = false;
 let pendingEcho = [];
+let lastChatBusy = false;
+let lastChatPendingSession = false;
 let sendingPrompt = false;
 let managingThread = false;
 let attachments = [];
 let voice = null;
+let wakeLock = null;
 let micGesture = null;
 let audioCtx = null;
 let voiceSamples = [];
@@ -2341,6 +2345,8 @@ async function openThread(item, parents = []) {
   renderThreads();
   activeChildren = Array.isArray(item.children) ? item.children : [];
   pendingEcho = [];
+  lastChatBusy = false;
+  lastChatPendingSession = false;
   clearAttachment();
   lastChatSig = '';
   autoFollow = true;
@@ -2402,6 +2408,8 @@ window.closeThread = ({ toOverview = false, refresh = true } = {}) => {
   threadParents = [];
   activeChildren = [];
   pendingEcho = [];
+  lastChatBusy = false;
+  lastChatPendingSession = false;
   clearAttachment();
   thEl.classList.remove('active');
   if (refresh) fetchThreads(false);
@@ -2586,21 +2594,33 @@ async function pollThreadChat() {
     if (pendingEcho.length) {
       const recentUsers = msgs.slice(-6).filter((m) => m.role === 'user').map((m) => m.text);
       const qTexts = serverQueued.map((item) => item.text);
-      pendingEcho = pendingEcho.filter((t) => !recentUsers.some((u) => matchQ(t, u)) && !qTexts.some((qt) => matchQ(t, qt)));
+      pendingEcho = pendingEcho.filter((entry) => !recentUsers.some((u) => matchQ(entry.text, u)) && !qTexts.some((qt) => matchQ(entry.text, qt)));
     }
 
-    const allQueued = [
-      ...serverQueued,
-      ...pendingEcho.map((text) => ({ text, source: 'local', canSendNow: openItem && openItem.provider === 'agy' })),
-    ];
     const isBusy = Boolean(data.busy);
+    lastChatBusy = isBusy;
+    lastChatPendingSession = Boolean(data.pendingSession);
+    const allPending = [
+      ...serverQueued.map((item) => ({
+        ...item,
+        state: item.state === 'sending' ? 'sending' : 'queued',
+      })),
+      ...pendingEcho.map((entry) => ({
+        text: entry.text,
+        source: 'local',
+        state: entry.state === 'queued' ? 'queued' : 'sending',
+        canSendNow: entry.state === 'queued' && openItem && openItem.provider === 'agy' && isBusy,
+      })),
+    ];
+    const sendingItems = allPending.filter((item) => item.state === 'sending');
+    const queuedItems = allPending.filter((item) => item.state !== 'sending');
     if (!voice) {
       promptEl.placeholder = isBusy ? 'Queue follow-up' : 'Message';
     }
 
-    const qSig = allQueued.map((item) => item.text + (item.canSendNow ? '!' : '')).join('|');
+    const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
     const lastToolsCount = msgs.length && msgs[msgs.length - 1].tools ? msgs[msgs.length - 1].tools.length : 0;
-    const sig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, data.currentTool, data.currentActivity, isBusy, data.updatedAtMs, qSig, codexHistory?.cursor]);
+    const sig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, data.currentTool, data.currentActivity, isBusy, Boolean(data.pendingSession), data.updatedAtMs, qSig, codexHistory?.cursor]);
     activeTurnStartMs = isBusy ? (data.turnStartedAtMs || activeTurnStartMs || Date.now()) : null;
     if (!isBusy && activeBusyTick) {
       clearInterval(activeBusyTick);
@@ -2630,6 +2650,9 @@ async function pollThreadChat() {
       }
       html += '</div>';
     }
+    for (const item of sendingItems) {
+      html += '<div class="msg user sending"><div class="msg-bubble">' + renderMdLite(item.text) + '</div></div>';
+    }
     if (isBusy) {
       const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
       const fmtElapsed = elapsedSec >= 60 ? (Math.floor(elapsedSec / 60) + 'm ' + (elapsedSec % 60) + 's') : (elapsedSec + 's');
@@ -2646,17 +2669,20 @@ async function pollThreadChat() {
           el.textContent = '· ' + (s >= 60 ? (Math.floor(s / 60) + 'm ' + (s % 60) + 's') : (s + 's'));
         }, 1000);
       }
+    } else if (sendingItems.length) {
+      const sendingLabel = data.pendingSession ? 'Starting session …' : 'Sending …';
+      html += '<div class="work-card"><div class="work-top"><i class="dot live"></i><span>' + sendingLabel + '</span></div></div>';
     }
-    if (allQueued.length) {
-      const canSendNow = allQueued.some((item) => item.canSendNow);
-      let label = allQueued.length === 1 ? 'Queued' : 'Queued · ' + allQueued.length;
+    if (queuedItems.length) {
+      const canSendNow = queuedItems.some((item) => item.canSendNow);
+      let label = queuedItems.length === 1 ? 'Queued' : 'Queued · ' + queuedItems.length;
       if (sendingQueuedNow) label = 'Sending to agent...';
       html += '<div class="queue-block"><div class="queue-head"><span>' + label + '</span>';
       if (canSendNow && !sendingQueuedNow) {
         html += '<button type="button" class="queue-action" onclick="sendQueuedNow(this)">Send now</button>';
       }
       html += '</div>';
-      for (const item of allQueued) {
+      for (const item of queuedItems) {
         html += '<div class="msg-bubble queued">' + renderMdLite(item.text) + '</div>';
       }
       html += '</div>';
@@ -2882,7 +2908,7 @@ function renderVoice() {
   panel.classList.toggle('show', Boolean(voice));
   panel.classList.toggle('hold', Boolean(held));
   panel.classList.toggle('recording', recording && Boolean(voice.stream));
-  panel.classList.toggle('actions', (recording && !held) || ['retry', 'error', 'drafted'].includes(phase));
+  panel.classList.toggle('actions', (recording && !held) || ['retry', 'interrupted', 'error', 'drafted'].includes(phase));
   panel.setAttribute('aria-hidden', String(!voice));
   panel.dataset.intent = intent;
   mic.setAttribute('aria-expanded', String(Boolean(voice)));
@@ -2923,6 +2949,10 @@ function renderVoice() {
     title = 'Transcription failed';
     detail = voice.message;
   }
+  if (phase === 'interrupted') {
+    title = 'Recording paused';
+    detail = voice.message;
+  }
   if (phase === 'error') {
     title = voice.message;
     send.textContent = 'Record again';
@@ -2952,11 +2982,71 @@ function appendDictatedText(text) {
   requestAnimationFrame(autoSizePrompt);
 }
 
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  try {
+    if (wakeLock && !wakeLock.released) return;
+    const sentinel = await navigator.wakeLock.request('screen');
+    wakeLock = sentinel;
+    sentinel.addEventListener('release', () => {
+      if (wakeLock === sentinel) wakeLock = null;
+    });
+  } catch {}
+}
+
+function releaseWakeLock() {
+  const sentinel = wakeLock;
+  wakeLock = null;
+  if (sentinel && !sentinel.released) {
+    try { void sentinel.release(); } catch {}
+  }
+}
+
 function stopVoiceCapture(session) {
   clearInterval(session.clock);
   stopWaveAnim();
+  releaseWakeLock();
   for (const track of session.stream?.getTracks() || []) track.stop();
 }
+
+function preserveInterruptedRecording(session) {
+  if (voice !== session || session.phase === 'interrupted' || session.phase === 'transcribing') return;
+  stopVoiceCapture(session);
+  const blob = new Blob(session.chunks || [], { type: session.mime || 'audio/mp4' });
+  if (blob.size >= 64) {
+    session.blob = blob;
+    session.mode = 'tap';
+    session.phase = 'interrupted';
+    const sec = session.elapsedSeconds || 0;
+    const dur = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+    session.message = 'Audio saved (' + dur + ') — insert draft or send';
+    renderVoice();
+    return;
+  }
+  showDictationError(session, 'Recording stopped.');
+}
+
+document.addEventListener('visibilitychange', () => {
+  const session = voice;
+  if (!session) return;
+  if (document.visibilityState === 'hidden') {
+    if (session.phase === 'recording' && session.recorder?.state === 'recording') {
+      try { session.recorder.requestData(); } catch {}
+    }
+    return;
+  }
+  if (session.phase === 'recording') {
+    const tracks = session.stream?.getAudioTracks?.() || [];
+    const trackEnded = tracks.length > 0 && tracks.every((track) => track.readyState === 'ended');
+    if (trackEnded || session.recorder?.state === 'inactive') {
+      preserveInterruptedRecording(session);
+      return;
+    }
+    void requestWakeLock();
+  } else if (session.phase === 'opening') {
+    void requestWakeLock();
+  }
+});
 
 window.cancelDictation = () => {
   const session = voice;
@@ -3050,15 +3140,16 @@ window.finishDictation = (action) => {
     return;
   }
   const previousPhase = session.phase;
-  if (previousPhase !== 'recording' && previousPhase !== 'retry') return;
+  if (previousPhase !== 'recording' && previousPhase !== 'retry' && previousPhase !== 'interrupted') return;
   session.action = action;
   session.mode = 'tap';
   session.phase = 'transcribing';
   clearInterval(session.clock);
   stopWaveAnim();
   renderVoice();
-  if (previousPhase === 'retry') void transcribeRecording(session);
-  else if (session.recorder) session.recorder.stop();
+  if (previousPhase === 'retry' || previousPhase === 'interrupted') void transcribeRecording(session);
+  else if (session.recorder && session.recorder.state === 'recording') session.recorder.stop();
+  else if (session.blob?.size) void transcribeRecording(session);
   else if (session.recognition) session.recognition.stop();
 };
 
@@ -3096,21 +3187,24 @@ function beginBrowserDictation(session) {
 function startVoiceClock(session) {
   if (voice !== session) return;
   const timer = document.getElementById('voice-time');
-  const start = performance.now();
+  const start = Date.now();
   session.phase = 'recording';
+  session.elapsedSeconds = 0;
   timer.textContent = '00:00';
   renderVoice();
   session.clock = setInterval(() => {
-    const seconds = Math.floor((performance.now() - start) / 1000);
+    const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
+    session.elapsedSeconds = seconds;
     timer.textContent = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   }, 250);
 }
 
 async function beginDictation(mode) {
   if (!openItem || voice || sendingPrompt) return;
-  const session = { thread: openItem, phase: 'opening', mode, action: 'draft' };
+  const session = { thread: openItem, phase: 'opening', mode, action: 'draft', chunks: [], elapsedSeconds: 0 };
   voice = session;
   renderVoice();
+  void requestWakeLock();
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     beginBrowserDictation(session);
     return;
@@ -3120,26 +3214,41 @@ async function beginDictation(mode) {
     session.stream = stream;
     if (voice !== session) {
       for (const track of stream.getTracks()) track.stop();
+      releaseWakeLock();
       return;
     }
     const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((type) => MediaRecorder.isTypeSupported?.(type));
     const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
     session.recorder = recorder;
-    const chunks = [];
+    session.mime = (recorder.mimeType || mime || 'audio/mp4').split(';')[0];
+    const chunks = session.chunks;
     recorder.ondataavailable = (event) => { if (event.data?.size) chunks.push(event.data); };
     recorder.onstop = () => {
-      if (voice !== session || session.phase === 'error') return;
+      if (voice !== session || session.phase === 'error' || session.phase === 'interrupted') return;
       stopVoiceCapture(session);
       if (session.phase !== 'transcribing') {
-        showDictationError(session, 'Recording stopped.');
+        preserveInterruptedRecording(session);
         return;
       }
-      session.blob = new Blob(chunks, { type: (recorder.mimeType || mime || 'audio/mp4').split(';')[0] });
+      session.blob = new Blob(chunks, { type: session.mime });
       if (session.blob.size) void transcribeRecording(session);
       else showDictationError(session, 'Recording was empty.');
     };
-    recorder.onerror = () => showDictationError(session, 'Microphone recording failed.');
-    recorder.start();
+    recorder.onerror = () => {
+      if (chunks.length) preserveInterruptedRecording(session);
+      else showDictationError(session, 'Microphone recording failed.');
+    };
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener('ended', () => {
+        if (voice !== session || session.phase !== 'recording') return;
+        if (recorder.state === 'recording') {
+          try { recorder.stop(); } catch { preserveInterruptedRecording(session); }
+        } else {
+          preserveInterruptedRecording(session);
+        }
+      });
+    }
+    recorder.start(1000);
     startVoiceClock(session);
     startLiveWaveform(stream);
   } catch (err) {
@@ -3361,21 +3470,36 @@ document.addEventListener('paste', (e) => {
 })();
 
 async function sendThreadMessage(item, text) {
+  const sendAsQueued = openItem === item && lastChatBusy;
   const response = await fetch('/api/threads/send', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ tmuxName: item.tmuxName, provider: item.provider, sessionId: item.id, cwd: item.rawCwd, title: item.title, text, enter: true }),
+    body: JSON.stringify({ tmuxName: item.tmuxName, provider: item.provider, sessionId: item.id, cwd: item.rawCwd, title: item.title, text, enter: true, busy: sendAsQueued }),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.ok) throw new Error(result.error || 'Could not send message.');
   if (result.tmuxName) item.tmuxName = result.tmuxName;
   if (openItem === item && chatSupported && viewMode === 'chat') {
-    pendingEcho.push(text);
+    const empty = chatEl.querySelector('.empty-msg');
+    if (empty) empty.remove();
+    pendingEcho.push({ text, state: sendAsQueued ? 'queued' : 'sending' });
     lastChatSig = '';
-    const bubble = document.createElement('div');
-    bubble.className = 'queue-block';
-    bubble.innerHTML = '<div class="msg-bubble queued">' + renderMdLite(text) + '</div>';
-    chatEl.appendChild(bubble);
+    if (sendAsQueued) {
+      const bubble = document.createElement('div');
+      bubble.className = 'queue-block';
+      bubble.innerHTML = '<div class="queue-head"><span>Queued</span></div><div class="msg-bubble queued">' + renderMdLite(text) + '</div>';
+      chatEl.appendChild(bubble);
+    } else {
+      const msg = document.createElement('div');
+      msg.className = 'msg user sending';
+      msg.innerHTML = '<div class="msg-bubble">' + renderMdLite(text) + '</div>';
+      chatEl.appendChild(msg);
+      const status = document.createElement('div');
+      status.className = 'work-card';
+      const label = lastChatPendingSession ? 'Starting session …' : 'Sending …';
+      status.innerHTML = '<div class="work-top"><i class="dot live"></i><span>' + label + '</span></div>';
+      chatEl.appendChild(status);
+    }
     scrollToBottom(true);
     setTimeout(pollThreadChat, 500);
   }
@@ -3636,14 +3760,20 @@ window.applyThreadModel = async () => {
     }
     const res = await r.json();
     openItem.tmuxName = res.tmuxName || openItem.tmuxName;
+    if (res.sessionId) openItem.id = res.sessionId;
     openItem.model = res.model || model;
     openItem.effort = res.effort || effort;
     openItem.modelLabel = res.modelLabel || (model + ' · ' + effort);
+    pendingEcho = [];
+    lastChatSig = '';
+    lastChatBusy = false;
     updateThreadModelHeader(openItem);
     closeModelModal();
     if (viewMode === 'raw') {
       if (es) { es.close(); es = null; }
       ensureAndStreamRaw();
+    } else if (chatSupported) {
+      void pollThreadChat();
     }
   } finally {
     btn.textContent = 'Apply';

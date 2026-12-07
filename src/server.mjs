@@ -47,6 +47,7 @@ import {
   listPresets,
   listSessions,
   resizeSession,
+  restartFreshSession,
   resumeExternalSession,
   sendKey,
   sendQueuedImmediately,
@@ -176,7 +177,7 @@ function queueKeyFor({ sessionId, tmuxName }) {
   return String(sessionId || tmuxName || "").trim();
 }
 
-function recordHubQueued({ sessionId, tmuxName, text }) {
+function recordHubQueued({ sessionId, tmuxName, text, state = "sending" }) {
   const clean = String(text || "").trim();
   const key = queueKeyFor({ sessionId, tmuxName });
   if (!clean || !key) return;
@@ -187,9 +188,33 @@ function recordHubQueued({ sessionId, tmuxName, text }) {
     text: clean,
     sentAtMs: Date.now(),
     source: "hub",
+    state: state === "queued" ? "queued" : "sending",
   });
   all[key] = list.slice(-20);
   writeHubQueues(all);
+}
+
+function clearHubQueued({ sessionId, tmuxName }) {
+  const keys = Array.from(new Set([sessionId, queueKeyFor({ sessionId, tmuxName }), tmuxName].filter(Boolean)));
+  if (!keys.length) return;
+  const all = readHubQueues();
+  let changed = false;
+  for (const key of keys) {
+    if (key in all) {
+      delete all[key];
+      changed = true;
+    }
+  }
+  if (changed) writeHubQueues(all);
+}
+
+function hasSavedConversation({ provider, sessionId, cwd }) {
+  const sid = String(sessionId || "").trim();
+  if (!sid || sid.startsWith("tmux:")) return false;
+  if (provider === "claude") return Boolean(findClaudeTranscript(cwd, sid));
+  if (provider === "codex") return Boolean(readCodexChat(sid, 1).supported);
+  if (provider === "agy") return Boolean(readUnifiedChat({ provider: "agy", sessionId: sid, cwd, maxMessages: 1 }).supported);
+  return false;
 }
 
 function resolveLiveTmuxName({ provider, sessionId, tmuxName }) {
@@ -265,7 +290,7 @@ function readDelegatedRunChat(runId, provider) {
   };
 }
 
-function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
+function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false }) {
   const liveTmux = resolveLiveTmuxName({ provider, sessionId, tmuxName });
   const cliQueue = Array.isArray(chat.queued) ? chat.queued : [];
   const paneQueue = liveTmux ? extractQueuedFromPane(provider, liveTmux) : [];
@@ -280,6 +305,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
   const now = Date.now();
   const hubItems = [];
   let hubChanged = false;
+  const idleLimitMs = chat.pendingSession ? 25_000 : 12_000;
   for (const key of keys) {
     const raw = Array.isArray(allHub[key]) ? allHub[key] : [];
     if (!raw.length) continue;
@@ -287,7 +313,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
     for (const item of raw) {
       const ageMs = now - (item.sentAtMs || 0);
       const alreadyInTranscript = recentUsers.some((u) => queueTextsMatch(item.text, u));
-      const staleIdle = !chat.busy && paneQueue.length === 0 && cliQueue.length === 0 && ageMs > 12_000;
+      const staleIdle = !isBusy && !chat.busy && paneQueue.length === 0 && cliQueue.length === 0 && ageMs > idleLimitMs;
       if (alreadyInTranscript || ageMs > 15 * 60_000 || staleIdle) {
         hubChanged = true;
         continue;
@@ -312,6 +338,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
       text: c.text,
       atMs: c.atMs || Date.now(),
       source: "cli",
+      state: "queued",
       truncated: false,
       canSendNow: Boolean(c.canSendNow),
     });
@@ -326,6 +353,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
         text: matchedHub.text,
         atMs: matchedHub.sentAtMs,
         source: "hub",
+        state: "queued",
         truncated: false,
         canSendNow: Boolean(p.canSendNow),
       });
@@ -334,6 +362,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
         text: p.text,
         atMs: Date.now(),
         source: "pane",
+        state: "queued",
         truncated: Boolean(p.truncated),
         canSendNow: Boolean(p.canSendNow),
       });
@@ -343,12 +372,14 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat }) {
   for (const h of hubItems) {
     if (usedHubIds.has(h.id)) continue;
     if (merged.some((m) => queueTextsMatch(m.text, h.text))) continue;
+    const state = h.state === "queued" ? "queued" : "sending";
     merged.push({
       text: h.text,
       atMs: h.sentAtMs,
       source: "hub",
+      state,
       truncated: false,
-      canSendNow: provider === "agy",
+      canSendNow: state === "queued" && provider === "agy" && Boolean(isBusy || chat.busy),
     });
   }
 
@@ -806,6 +837,10 @@ const server = http.createServer(async (req, res) => {
         ? readUnifiedChat({ provider, sessionId: id, cwd, filePath: file, maxMessages: 40 })
         : { supported: false, messages: [] };
 
+      if (!chat.supported && !tmux && hasRealId) {
+        tmux = resolveLiveTmuxName({ provider, sessionId: id, tmuxName: tmux }) || "";
+      }
+
       if (!chat.supported && tmux && ["claude", "codex", "agy"].includes(provider)) {
         const meta = getSessionMeta(tmux) || {};
         const fmtM = formatModelAndEffort(provider, meta.model, meta.effort);
@@ -835,11 +870,16 @@ const server = http.createServer(async (req, res) => {
         if (title && (provider === "codex" || /^New .*session$/.test(resolvedTitle))) resolvedTitle = title;
       }
 
-      const qRes = buildThreadQueue({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux, chat });
-      const busy =
-        provider === "codex"
-          ? Boolean(chat.busy && (threadState?.status === "active" || qRes.tmuxName))
-          : threadState?.liveState === "busy";
+      const liveTmux = resolveLiveTmuxName({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux });
+      let busy = false;
+      if (provider === "codex") {
+        busy = Boolean(chat.busy && (threadState?.status === "active" || liveTmux));
+      } else if (threadState) {
+        busy = threadState.liveState === "busy";
+      } else {
+        busy = Boolean(chat.busy && liveTmux);
+      }
+      const qRes = buildThreadQueue({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux, chat, isBusy: busy });
       sendJson(res, 200, {
         ...chat,
         readyAtMs,
@@ -869,7 +909,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/threads/send") {
       const body = await readBody(req);
       const ensured = ensureThreadTmux(body);
-      if (ensured.created && (body.provider !== "codex" || body.key)) {
+      if (ensured.created && body.key) {
         await new Promise((r) => setTimeout(r, 1400));
       }
       if (body.key) {
@@ -878,12 +918,21 @@ const server = http.createServer(async (req, res) => {
         const text = String(body.text ?? "");
         const pressEnter = body.enter !== false;
         let submitKey = "Enter";
+        let wasBusy = Boolean(body.busy);
         if (pressEnter && body.provider === "codex" && UUID.test(body.sessionId || "")) {
-          if (readCodexChat(body.sessionId, 1).busy) submitKey = "Tab";
+          if (readCodexChat(body.sessionId, 1).busy) {
+            submitKey = "Tab";
+            wasBusy = true;
+          }
         }
         await sendText(ensured.name, text, pressEnter, pressEnter ? body.provider : undefined, submitKey);
         if (text.trim() && body.enter !== false) {
-          recordHubQueued({ sessionId: body.sessionId, tmuxName: ensured.name, text });
+          recordHubQueued({
+            sessionId: body.sessionId,
+            tmuxName: ensured.name,
+            text,
+            state: wasBusy ? "queued" : "sending",
+          });
         }
       }
       sendJson(res, 200, { ok: true, tmuxName: ensured.name });
@@ -929,8 +978,29 @@ const server = http.createServer(async (req, res) => {
       const provider = body.provider;
       const model = body.model || "";
       const effort = body.effort || "";
-      if (!provider || !body.sessionId) {
+      if (!provider || (!body.sessionId && !body.tmuxName)) {
         throw new Error("Missing provider or sessionId.");
+      }
+      const fmtM = formatModelAndEffort(provider, model, effort);
+      if (!hasSavedConversation({ provider, sessionId: body.sessionId, cwd: body.cwd })) {
+        const prevMeta = body.tmuxName ? getSessionMeta(body.tmuxName) : null;
+        const created = restartFreshSession({
+          provider,
+          name: body.tmuxName || undefined,
+          model,
+          effort,
+          cwd: body.cwd || prevMeta?.cwd,
+        });
+        clearHubQueued({ sessionId: body.sessionId, tmuxName: created.name });
+        sendJson(res, 200, {
+          ok: true,
+          tmuxName: created.name,
+          sessionId: `tmux:${created.name}`,
+          model: fmtM.model,
+          effort: fmtM.effort,
+          modelLabel: fmtM.label,
+        });
+        return;
       }
       const resTmux = resumeExternalSession({
         provider,
@@ -942,7 +1012,6 @@ const server = http.createServer(async (req, res) => {
         effort,
         forceRestart: true,
       });
-      const fmtM = formatModelAndEffort(provider, model, effort);
       sendJson(res, 200, {
         ok: true,
         tmuxName: resTmux.name,
