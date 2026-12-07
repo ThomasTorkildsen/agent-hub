@@ -328,7 +328,7 @@ export function extractQueuedFromPane(provider, name) {
       /queued\s+message|edit\s+queued|alt\+m\s+to\s+send\s+immediately|tab\s+to\s+queue/i.test(tailJoined);
 
     const items = [];
-    if (provider === "agy") {
+    if (provider === "agy" && hasQueueCue) {
       let promptIdx = -1;
       for (let i = tail.length - 1; i >= 0; i -= 1) {
         if (/^\s*>\s*/.test(tail[i])) {
@@ -342,7 +342,7 @@ export function extractQueuedFromPane(provider, name) {
         const m = tail[i].match(/^\s*[▸▹▶]\s+(.+)$/);
         if (!m) continue;
         const text = cleanQueuedLine(m[1]);
-        if (!text) continue;
+        if (!text || /^Thought\s+for\s+\d/i.test(text)) continue;
         items.push({
           text,
           truncated: /(?:\.{3}|…)$/.test(text),
