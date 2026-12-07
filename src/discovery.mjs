@@ -241,6 +241,7 @@ function readFirstUserPrompt(file) {
         continue;
       }
       if (ev.type !== "user" && ev.type !== "queue-operation") continue;
+      if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
       let raw = "";
       if (ev.type === "queue-operation" && typeof ev.content === "string") {
         raw = ev.content;
@@ -307,6 +308,7 @@ export function readTranscriptFile(file, maxLines = 20) {
           }
         }
       } else if (ev.type === "user") {
+        if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
         const c = ev.message?.content;
         let txt = "";
         if (typeof c === "string") {
@@ -314,11 +316,12 @@ export function readTranscriptFile(file, maxLines = 20) {
         } else if (Array.isArray(c)) {
           txt = c.find((p) => p.type === "text")?.text || "";
         }
-        if (txt && txt.trim() && !txt.startsWith("<")) {
+        const trimmed = txt.trim();
+        if (trimmed && !trimmed.startsWith("<") && !/^This session is being continued from a previous conversation\b/i.test(trimmed)) {
           if (Number.isFinite(evMs)) lastMsgMs = evMs;
           if (!ev.isMeta && !ev.isSidechain) readyAtMs = null;
-          if (!firstPrompt) firstPrompt = txt.trim().split("\n")[0].slice(0, 80);
-          entries.push(`Du: ${txt.trim().split("\n")[0].slice(0, 120)}`);
+          if (!firstPrompt) firstPrompt = trimmed.split("\n")[0].slice(0, 80);
+          entries.push(`Du: ${trimmed.split("\n")[0].slice(0, 120)}`);
         }
       }
     }
@@ -463,7 +466,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
       }
 
       if (ev.type === "user") {
-        if (ev.isMeta) continue;
+        if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
         const c = ev.message?.content;
         let txt = "";
         if (typeof c === "string") {
@@ -478,6 +481,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         if (!cleaned) continue;
         if (/^<[a-z][a-z0-9_-]*[\s>]/i.test(cleaned)) continue;
         if (/^Another Claude session sent a message/i.test(cleaned)) continue;
+        if (/^This session is being continued from a previous conversation\b/i.test(cleaned)) continue;
         const evMs = ev.timestamp ? Date.parse(ev.timestamp) : NaN;
         if (Number.isFinite(evMs)) turnStartedAtMs = evMs;
         messages.push({ role: "user", text: cleaned.slice(0, 12000), tools: [] });
