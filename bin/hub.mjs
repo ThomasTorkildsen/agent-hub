@@ -234,6 +234,7 @@ if (cmd === "start") {
 
 if (cmd === "restart") {
   const state = readState();
+  const prevPid = state.serverPid;
   for (const key of ["caffeinatePid", "serverPid"]) {
     if (isPidAlive(state[key])) {
       try {
@@ -242,6 +243,10 @@ if (cmd === "restart") {
         // Already stopped.
       }
     }
+  }
+  const deadline = Date.now() + 3000;
+  while (prevPid && isPidAlive(prevPid) && Date.now() < deadline) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
   state.serverPid = null;
   state.caffeinatePid = null;

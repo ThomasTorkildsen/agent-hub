@@ -24,8 +24,6 @@ const DEFAULT_MODEL_NAMES = [
   "nb-whisper-medium.bin",
 ];
 
-const DEFAULT_VAD_NAMES = ["silero-v6.2.0.bin", "ggml-silero-v5.1.2.bin", "silero-vad.bin"];
-
 const VOCAB_PROMPT =
   process.env.AGENT_HUB_WHISPER_PROMPT ||
   "Software engineering conversation: Claude, Opus, Fable, Sonnet, Haiku, Codex, Antigravity, Gemini, git, PR, worktree, tmux, Tailscale, localhost, Docker, SQL, TypeScript, Python, Linear, Edda.";
@@ -45,19 +43,6 @@ function resolveModelPath() {
 
   for (const dir of DEFAULT_MODEL_DIRS) {
     for (const name of DEFAULT_MODEL_NAMES) {
-      const candidate = path.join(dir, name);
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
-}
-
-function resolveVadModelPath() {
-  const configured = expandHome(process.env.AGENT_HUB_WHISPER_VAD_MODEL || "");
-  if (configured && fs.existsSync(configured)) return configured;
-
-  for (const dir of DEFAULT_MODEL_DIRS) {
-    for (const name of DEFAULT_VAD_NAMES) {
       const candidate = path.join(dir, name);
       if (fs.existsSync(candidate)) return candidate;
     }
@@ -130,7 +115,6 @@ async function ensureWhisperServer(modelPath) {
 
   startingPromise = (async () => {
     stopWhisperServer();
-    const vadPath = resolveVadModelPath();
     const lang = resolveLanguage(modelPath);
     const args = [
       "-m",
@@ -144,14 +128,12 @@ async function ensureWhisperServer(modelPath) {
       "-bo",
       "1",
       "--no-timestamps",
+      "-sns",
       "--host",
       "127.0.0.1",
       "--port",
       String(WHISPER_PORT),
     ];
-    if (vadPath) {
-      args.push("--vad", "-vm", vadPath);
-    }
 
     const child = spawn(WHISPER_SERVER_BIN, args, {
       stdio: ["ignore", "ignore", "ignore"],
@@ -226,11 +208,11 @@ async function convertToWavBuffer(buf, ext) {
   }
 }
 
-async function inferWithServer(wavBuf, prompt) {
+async function postWhisperInference(wavBuf, prompt, temperature = "0.0") {
   const form = new FormData();
   form.append("file", new Blob([wavBuf], { type: "audio/wav" }), "audio.wav");
   form.append("response_format", "text");
-  form.append("temperature", "0.0");
+  form.append("temperature", String(temperature));
   if (prompt) form.append("prompt", prompt);
 
   const res = await fetch(`http://127.0.0.1:${WHISPER_PORT}/inference`, {
@@ -242,7 +224,17 @@ async function inferWithServer(wavBuf, prompt) {
     throw new Error(`Whisper server error (${res.status}).`);
   }
   bumpIdleTimer();
-  return cleanTranscriptText(await res.text());
+  return await res.text();
+}
+
+async function inferWithServer(wavBuf, prompt) {
+  const raw = await postWhisperInference(wavBuf, prompt, "0.0");
+  let cleaned = cleanTranscriptText(raw);
+  if (!cleaned && /<\|nocaptions\|>/i.test(raw) && wavBuf.length > 16_000) {
+    const retryRaw = await postWhisperInference(wavBuf, "", "0.2");
+    cleaned = cleanTranscriptText(retryRaw);
+  }
+  return cleaned;
 }
 
 async function inferWithCli(wavBuf, modelPath, prompt) {
@@ -250,7 +242,6 @@ async function inferWithCli(wavBuf, modelPath, prompt) {
   const wavFile = path.join(os.tmpdir(), `agent-hub-wav-${id}.wav`);
   try {
     fs.writeFileSync(wavFile, wavBuf);
-    const vadPath = resolveVadModelPath();
     const args = [
       "-m",
       modelPath,
@@ -264,13 +255,11 @@ async function inferWithCli(wavBuf, modelPath, prompt) {
       "1",
       "-bo",
       "1",
+      "-sns",
       "--no-prints",
       "--prompt",
       prompt,
     ];
-    if (vadPath) {
-      args.push("--vad", "-vm", vadPath);
-    }
     const { stdout } = await execFileAsync(WHISPER_BIN, args, {
       encoding: "utf8",
       timeout: 120_000,
