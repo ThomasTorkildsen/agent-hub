@@ -242,6 +242,7 @@ function readFirstUserPrompt(file) {
       }
       if (ev.type !== "user" && ev.type !== "queue-operation") continue;
       if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
+      if (ev.origin && ev.origin.kind && ev.origin.kind !== "human") continue;
       let raw = "";
       if (ev.type === "queue-operation" && typeof ev.content === "string") {
         raw = ev.content;
@@ -309,6 +310,7 @@ export function readTranscriptFile(file, maxLines = 20) {
         }
       } else if (ev.type === "user") {
         if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
+        if (ev.origin && ev.origin.kind && ev.origin.kind !== "human") continue;
         const c = ev.message?.content;
         let txt = "";
         if (typeof c === "string") {
@@ -317,7 +319,14 @@ export function readTranscriptFile(file, maxLines = 20) {
           txt = c.find((p) => p.type === "text")?.text || "";
         }
         const trimmed = txt.trim();
-        if (trimmed && !trimmed.startsWith("<") && !/^This session is being continued from a previous conversation\b/i.test(trimmed)) {
+        if (
+          trimmed &&
+          !trimmed.startsWith("<") &&
+          !/^This session is being continued from a previous conversation\b/i.test(trimmed) &&
+          !/^Another Claude session sent a message/i.test(trimmed) &&
+          !/^\[Subagent hand-back\]/i.test(trimmed) &&
+          !/^\[Request interrupted by user\]$/i.test(trimmed)
+        ) {
           if (Number.isFinite(evMs)) lastMsgMs = evMs;
           if (!ev.isMeta && !ev.isSidechain) readyAtMs = null;
           if (!firstPrompt) firstPrompt = trimmed.split("\n")[0].slice(0, 80);
@@ -413,12 +422,48 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
         .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, "")
         .replace(/<teammate-message[^>]*>[\s\S]*?<\/teammate-message>/g, "")
+        .replace(/<agent-message[^>]*>[\s\S]*?<\/agent-message>/g, "")
         .replace(/<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g, "")
         .replace(/<local-command-stdout>[\s\S]*?<\/local-command-stdout>/g, "")
         .replace(/<command-name>[\s\S]*?<\/command-name>/g, "")
         .replace(/<command-message>[\s\S]*?<\/command-message>/g, "")
         .replace(/<command-args>[\s\S]*?<\/command-args>/g, "")
         .trim();
+    }
+
+    function isNonHumanUserText(cleaned) {
+      if (!cleaned) return true;
+      if (/^<[a-z][a-z0-9_-]*[\s>]/i.test(cleaned)) return true;
+      if (/^Another Claude session sent a message/i.test(cleaned)) return true;
+      if (/^\[Subagent hand-back\]/i.test(cleaned)) return true;
+      if (/^This session is being continued from a previous conversation\b/i.test(cleaned)) return true;
+      if (/^\[Request interrupted by user\]$/i.test(cleaned)) return true;
+      return false;
+    }
+
+    function appendAssistantTurn(texts, tools) {
+      const joined = texts.join("\n\n").trim();
+      if (!joined && !tools.length) return;
+      let prev = messages.at(-1);
+      if (!prev || prev.role !== "assistant") {
+        prev = { role: "assistant", text: "", tools: [], steps: [] };
+        messages.push(prev);
+      }
+      if (tools.length > 0) {
+        if (prev.text) {
+          prev.steps.push({ kind: "note", text: prev.text });
+          prev.text = "";
+        }
+        if (joined) {
+          prev.steps.push({ kind: "note", text: joined });
+        }
+        for (const t of tools) {
+          prev.tools.push(t);
+          prev.steps.push({ kind: "tool", text: t });
+        }
+      } else if (joined) {
+        prev.text = prev.text ? `${prev.text}\n\n${joined}` : joined;
+      }
     }
 
     for (const line of rawLines) {
@@ -435,7 +480,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         const op = ev.operation;
         if (op === "enqueue") {
           const cleaned = cleanClaudeUserText(ev.content);
-          if (cleaned && !/^<[a-z][a-z0-9_-]*[\s>]/i.test(cleaned)) {
+          if (!isNonHumanUserText(cleaned)) {
             queued.push({
               text: cleaned.slice(0, 12000),
               atMs: ev.timestamp ? Date.parse(ev.timestamp) || Date.now() : Date.now(),
@@ -457,15 +502,22 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
 
       if (ev.type === "attachment" && ev.attachment?.type === "queued_command" && ev.attachment?.origin?.kind === "human") {
         const delivered = cleanClaudeUserText(ev.attachment.prompt);
-        if (delivered) {
+        if (!isNonHumanUserText(delivered)) {
           const target = queued.findIndex((q) => q.text === delivered);
           if (target >= 0) queued.splice(target, 1);
-          messages.push({ role: "user", text: delivered.slice(0, 12000), tools: [], midTurn: true });
+          messages.push({ role: "user", text: delivered.slice(0, 12000), tools: [], steps: [], midTurn: true });
         }
         continue;
       }
 
       if (ev.type === "user") {
+        if (ev.origin && ev.origin.kind && ev.origin.kind !== "human") {
+          if (ev.origin.kind === "peer") {
+            const label = ev.origin.name ? `Subagent ${ev.origin.name} returned` : "Subagent returned";
+            appendAssistantTurn([], [label]);
+          }
+          continue;
+        }
         if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
         const c = ev.message?.content;
         let txt = "";
@@ -478,13 +530,10 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
             .join("\n");
         }
         const cleaned = cleanClaudeUserText(txt);
-        if (!cleaned) continue;
-        if (/^<[a-z][a-z0-9_-]*[\s>]/i.test(cleaned)) continue;
-        if (/^Another Claude session sent a message/i.test(cleaned)) continue;
-        if (/^This session is being continued from a previous conversation\b/i.test(cleaned)) continue;
+        if (isNonHumanUserText(cleaned)) continue;
         const evMs = ev.timestamp ? Date.parse(ev.timestamp) : NaN;
         if (Number.isFinite(evMs)) turnStartedAtMs = evMs;
-        messages.push({ role: "user", text: cleaned.slice(0, 12000), tools: [] });
+        messages.push({ role: "user", text: cleaned.slice(0, 12000), tools: [], steps: [] });
       } else if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
         const texts = [];
         const tools = [];
@@ -495,20 +544,24 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
             tools.push(cleanToolLine(part.name, part.input));
           }
         }
-        if (!texts.length && !tools.length) continue;
-        const prev = messages.at(-1);
-        if (prev && prev.role === "assistant") {
-          if (texts.length) prev.text = prev.text ? `${prev.text}\n\n${texts.join("\n\n")}` : texts.join("\n\n");
-          prev.tools.push(...tools);
-        } else {
-          messages.push({ role: "assistant", text: texts.join("\n\n"), tools });
-        }
+        appendAssistantTurn(texts, tools);
       }
     }
 
     const fmtModel = formatModelAndEffort("claude", model, effort || getDefaultClaudeEffort());
     const isFresh = Date.now() - stat.mtimeMs < 15_000;
     const activeQueued = isFresh || Date.now() - stat.mtimeMs < 180_000 ? queued : [];
+    const busy = isFresh || activeQueued.length > 0;
+    for (let mi = 0; mi < messages.length; mi += 1) {
+      const m = messages[mi];
+      if (m.role !== "assistant" || m.text || !m.steps?.length) continue;
+      if (busy && mi === messages.length - 1) continue;
+      const lastNoteIdx = m.steps.findLastIndex((s) => s.kind === "note");
+      if (lastNoteIdx >= 0) {
+        m.text = m.steps[lastNoteIdx].text;
+        m.steps.splice(lastNoteIdx, 1);
+      }
+    }
     const lastMsg = messages.at(-1);
     const currentTool = lastMsg && lastMsg.role === "assistant" && lastMsg.tools.length ? lastMsg.tools.at(-1) : "";
     return {
@@ -520,7 +573,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
       updatedAtMs: stat.mtimeMs,
       turnStartedAtMs,
       currentTool,
-      busy: isFresh || activeQueued.length > 0,
+      busy,
       messages: messages.slice(-maxMessages),
       queued: activeQueued,
     };
@@ -623,6 +676,7 @@ function readCodexHistoryPage(sessionId, limit, before) {
     const rows = db.prepare(`
       SELECT rollout_ordinal, created_at_ms,
              json_extract(item_json, '$.text') AS text,
+             json_extract(item_json, '$.phase') AS phase,
              json_extract(item_json, '$.content') AS content, item_type
       FROM thread_items
       WHERE thread_id = ? AND rollout_ordinal < ?
@@ -630,11 +684,49 @@ function readCodexHistoryPage(sessionId, limit, before) {
       ORDER BY rollout_ordinal DESC LIMIT ?
     `).all(sessionId, boundary, limit + 1);
     const page = rows.slice(0, limit).reverse();
-    const messages = page.map((row) => {
+    const messages = [];
+    for (const row of page) {
       const user = row.item_type === "userMessage";
       const text = user ? codexUserText(JSON.parse(row.content || "[]")) : String(row.text || "").trim();
-      return { role: user ? "user" : "assistant", text, tools: [], position: row.rollout_ordinal };
-    }).filter((message) => message.text);
+      if (!text) continue;
+      if (user) {
+        if (/^<(?:subagent_notification|agent-message|task-notification)\b/i.test(text)) continue;
+        messages.push({ role: "user", text, tools: [], steps: [], position: row.rollout_ordinal });
+        continue;
+      }
+      const isCommentary = row.phase === "commentary";
+      const prev = messages.at(-1);
+      if (prev && prev.role === "assistant") {
+        if (isCommentary) {
+          if (prev.text) {
+            prev.steps.push({ kind: "note", text: prev.text });
+            prev.text = "";
+          }
+          prev.steps.push({ kind: "note", text });
+        } else {
+          prev.text = prev.text ? `${prev.text}\n\n${text}` : text;
+        }
+        prev.position = row.rollout_ordinal;
+      } else {
+        messages.push({
+          role: "assistant",
+          text: isCommentary ? "" : text,
+          tools: [],
+          steps: isCommentary ? [{ kind: "note", text }] : [],
+          position: row.rollout_ordinal,
+        });
+      }
+    }
+    for (let mi = 0; mi < messages.length; mi += 1) {
+      const m = messages[mi];
+      if (m.role !== "assistant" || m.text || !m.steps?.length) continue;
+      if (turn.busy && mi === messages.length - 1) continue;
+      const lastNoteIdx = m.steps.findLastIndex((s) => s.kind === "note");
+      if (lastNoteIdx >= 0) {
+        m.text = m.steps[lastNoteIdx].text;
+        m.steps.splice(lastNoteIdx, 1);
+      }
+    }
     return {
       ...turn,
       messages,
@@ -782,16 +874,21 @@ export function readCodexChat(sessionId, maxMessages = 28, cursor = "") {
         if (prev && prev.role === "assistant") {
           prev.text = prev.text ? `${prev.text}\n\n${text}` : text;
         } else {
-          messages.push({ role: "assistant", text, tools: [] });
+          messages.push({ role: "assistant", text, tools: [], steps: [] });
         }
       } else if (p.type === "function_call" || p.type === "custom_tool_call") {
         const toolLabel = cleanToolLine(p.name || "tool", p.arguments || p.input);
-        const prev = messages.at(-1);
-        if (prev && prev.role === "assistant") {
-          prev.tools.push(toolLabel);
-        } else {
-          messages.push({ role: "assistant", text: "", tools: [toolLabel] });
+        let prev = messages.at(-1);
+        if (!prev || prev.role !== "assistant") {
+          prev = { role: "assistant", text: "", tools: [], steps: [] };
+          messages.push(prev);
         }
+        if (prev.text) {
+          prev.steps.push({ kind: "note", text: prev.text });
+          prev.text = "";
+        }
+        prev.tools.push(toolLabel);
+        prev.steps.push({ kind: "tool", text: toolLabel });
       }
     }
 
@@ -872,17 +969,41 @@ export function readAgyChat(sessionId, maxMessages = 28) {
         if (tools.length) readyAtMs = null;
         else if (text && ev.status === "DONE" && Number.isFinite(evMs)) readyAtMs = evMs;
         if (!text && !tools.length) continue;
-        const prev = messages.at(-1);
-        if (prev && prev.role === "assistant") {
-          if (text) prev.text = prev.text ? `${prev.text}\n\n${text}` : text;
-          prev.tools.push(...tools);
-        } else {
-          messages.push({ role: "assistant", text, tools });
+        let prev = messages.at(-1);
+        if (!prev || prev.role !== "assistant") {
+          prev = { role: "assistant", text: "", tools: [], steps: [] };
+          messages.push(prev);
+        }
+        if (tools.length > 0) {
+          if (prev.text) {
+            prev.steps.push({ kind: "note", text: prev.text });
+            prev.text = "";
+          }
+          if (text) {
+            prev.steps.push({ kind: "note", text });
+          }
+          for (const t of tools) {
+            prev.tools.push(t);
+            prev.steps.push({ kind: "tool", text: t });
+          }
+        } else if (text) {
+          prev.text = prev.text ? `${prev.text}\n\n${text}` : text;
         }
       }
     }
 
     const fmtModel = formatModelAndEffort("agy", model, null);
+    const agyBusy = Date.now() - (lastMsgMs || stat.mtimeMs) < 15_000;
+    for (let mi = 0; mi < messages.length; mi += 1) {
+      const m = messages[mi];
+      if (m.role !== "assistant" || m.text || !m.steps?.length) continue;
+      if (agyBusy && mi === messages.length - 1) continue;
+      const lastNoteIdx = m.steps.findLastIndex((s) => s.kind === "note");
+      if (lastNoteIdx >= 0) {
+        m.text = m.steps[lastNoteIdx].text;
+        m.steps.splice(lastNoteIdx, 1);
+      }
+    }
     const lastMsg = messages.at(-1);
     const currentTool = lastMsg && lastMsg.role === "assistant" && lastMsg.tools.length ? lastMsg.tools.at(-1) : "";
     return {
@@ -895,7 +1016,7 @@ export function readAgyChat(sessionId, maxMessages = 28) {
       turnStartedAtMs,
       readyAtMs,
       currentTool,
-      busy: Date.now() - (lastMsgMs || stat.mtimeMs) < 15_000,
+      busy: agyBusy,
       messages: messages.slice(-maxMessages),
     };
   } catch {

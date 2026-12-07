@@ -244,17 +244,20 @@ function normalizeStreamCompare(text) {
 function dedupeStreamingText(rawStreaming, messages) {
   const clean = String(rawStreaming || "").trim();
   if (!clean) return "";
-  const lastAssistant = [...(messages || [])].reverse().find((m) => m.role === "assistant" && m.text);
+  const lastAssistant = [...(messages || [])]
+    .reverse()
+    .find((m) => m.role === "assistant" && (m.text || m.steps?.some((s) => s.kind === "note")));
   if (!lastAssistant) return clean;
-  const normLast = normalizeStreamCompare(lastAssistant.text);
-  if (!normLast) return clean;
+  const noteTexts = (lastAssistant.steps || []).filter((s) => s.kind === "note").map((s) => s.text);
+  const normKnown = normalizeStreamCompare([...noteTexts, lastAssistant.text || ""].join("\n\n"));
+  if (!normKnown) return clean;
 
   const paragraphs = clean.split(/\n{2,}/);
   const kept = [];
   for (const para of paragraphs) {
     const normPara = normalizeStreamCompare(para);
     if (!normPara) continue;
-    if (kept.length === 0 && (normLast === normPara || normLast.includes(normPara))) {
+    if (kept.length === 0 && (normKnown === normPara || normKnown.includes(normPara))) {
       continue;
     }
     kept.push(para);
@@ -262,7 +265,7 @@ function dedupeStreamingText(rawStreaming, messages) {
   const result = kept.join("\n\n").trim();
   const normResult = normalizeStreamCompare(result);
   if (normResult.length < 3) return "";
-  if (normLast.endsWith(normResult.slice(-80))) return "";
+  if (normKnown.endsWith(normResult.slice(-80))) return "";
   return result;
 }
 

@@ -890,6 +890,15 @@ html.kb-open #screen-thread {
   font-variant-numeric: tabular-nums;
   color: var(--text-3);
 }
+.live-work-note {
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .live-work-toggle {
   appearance: none;
   border: 0;
@@ -981,7 +990,7 @@ html.kb-open #screen-thread {
   color: inherit;
 }
 .tool-fold {
-  margin-top: 6px;
+  margin-bottom: 8px;
   max-width: 100%;
 }
 .tool-fold > summary {
@@ -1013,12 +1022,18 @@ html.kb-open #screen-thread {
   border-left: 1px solid var(--sep-strong);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   font: 11.5px/1.45 var(--mono);
-  color: var(--text-2);
+  color: var(--text-3);
 }
 .tool-step {
   word-break: break-word;
+}
+.step-note {
+  font: 13px/1.42 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  color: var(--text-2);
+  word-break: break-word;
+  padding: 2px 0;
 }
 .work-card {
   display: flex;
@@ -2901,10 +2916,35 @@ async function pollThreadChat() {
       promptEl.placeholder = isBusy ? 'Queue follow-up' : 'Message';
     }
 
+function messageSteps(m) {
+  if (Array.isArray(m?.steps) && m.steps.length) return m.steps;
+  if (Array.isArray(m?.tools) && m.tools.length) return m.tools.map((text) => ({ kind: 'tool', text }));
+  return [];
+}
+
+function formatStepSummary(steps) {
+  const toolCount = steps.filter((s) => s.kind === 'tool').length;
+  const noteCount = steps.filter((s) => s.kind === 'note').length;
+  const parts = [];
+  if (toolCount > 0) parts.push(toolCount === 1 ? '1 step' : toolCount + ' steps');
+  if (noteCount > 0) parts.push(noteCount === 1 ? '1 update' : noteCount + ' updates');
+  return parts.join(' · ');
+}
+
+function renderStepsHtml(steps) {
+  return steps.map((step) => {
+    if (step.kind === 'note') return '<div class="step-note">' + renderInlineMd(step.text) + '</div>';
+    return '<div class="tool-step">' + esc(step.text) + '</div>';
+  }).join('');
+}
+
     const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
     const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
     const activeAssistantIdx = isBusy && lastMsg && lastMsg.role === 'assistant' ? msgs.length - 1 : -1;
-    const activeTools = activeAssistantIdx >= 0 && Array.isArray(lastMsg.tools) ? lastMsg.tools : [];
+    const activeSteps = activeAssistantIdx >= 0 ? messageSteps(lastMsg) : [];
+    const activeTools = activeSteps.filter((s) => s.kind === 'tool');
+    const activeNotes = activeSteps.filter((s) => s.kind === 'note');
+    const activeLatestNote = activeNotes.length ? activeNotes[activeNotes.length - 1].text : '';
     const lastTextLen = lastMsg && lastMsg.text ? lastMsg.text.length : 0;
     const streamingText = String(data.streamingText || '');
     const liveTitle = String(data.liveActivity || data.currentActivity || '').trim() || 'Working';
@@ -2921,7 +2961,8 @@ async function pollThreadChat() {
       lastTextLen,
       activeAssistantIdx,
       Boolean(streamingText),
-      activeTools.length > 0,
+      activeSteps.length > 0,
+      Boolean(activeLatestNote),
       isBusy,
       Boolean(data.pendingSession),
       qSig,
@@ -2933,8 +2974,9 @@ async function pollThreadChat() {
       streamingText.length,
       streamingText.slice(-48),
       liveTitle,
-      activeTools.length,
-      activeTools.at(-1) || '',
+      activeSteps.length,
+      activeSteps.at(-1)?.text || '',
+      activeLatestNote.slice(-60),
       data.currentTool || '',
     ]);
     const sig = baseSig + '|' + liveSig;
@@ -2963,15 +3005,23 @@ async function pollThreadChat() {
         } else {
           updatedInPlace = false;
         }
-        if (updatedInPlace && activeTools.length > 0) {
+        if (updatedInPlace && activeLatestNote) {
+          const noteEl = document.getElementById('live-work-note');
+          if (noteEl) noteEl.textContent = activeLatestNote;
+          else updatedInPlace = false;
+        }
+        if (updatedInPlace && activeSteps.length > 0) {
           const latestEl = document.getElementById('live-work-latest');
           const countEl = document.getElementById('live-work-count');
           const stepsEl = document.getElementById('live-work-steps');
           if (latestEl && countEl && stepsEl) {
-            latestEl.textContent = activeTools[activeTools.length - 1] || data.currentTool || 'Tool call';
-            countEl.textContent = activeTools.length === 1 ? '1 step' : activeTools.length + ' steps';
+            const latestLabel = activeTools.length
+              ? activeTools[activeTools.length - 1].text
+              : (data.currentTool || activeSteps[activeSteps.length - 1].text);
+            latestEl.textContent = latestLabel;
+            countEl.textContent = formatStepSummary(activeSteps);
             const atBottom = stepsEl.scrollHeight - stepsEl.scrollTop - stepsEl.clientHeight < 24;
-            stepsEl.innerHTML = activeTools.map((step) => '<div class="tool-step">' + esc(step) + '</div>').join('');
+            stepsEl.innerHTML = renderStepsHtml(activeSteps);
             if (atBottom) stepsEl.scrollTop = stepsEl.scrollHeight;
           } else {
             updatedInPlace = false;
@@ -2996,24 +3046,22 @@ async function pollThreadChat() {
     for (let mi = 0; mi < msgs.length; mi += 1) {
       const m = msgs[mi];
       const isActiveAssistant = mi === activeAssistantIdx;
-      const showToolsInline = !isActiveAssistant && m.tools && m.tools.length;
-      if (!m.text && !showToolsInline) continue;
+      const steps = messageSteps(m);
+      const showStepsInline = !isActiveAssistant && steps.length > 0;
+      if (!m.text && !showStepsInline) continue;
       const position = Number.isInteger(m.position) ? ' data-history-position="' + m.position + '"' : '';
       html += '<div class="msg ' + m.role + '"' + position + '>';
+      if (showStepsInline) {
+        const lastTool = [...steps].reverse().find((s) => s.kind === 'tool');
+        const headline = lastTool ? lastTool.text : steps[steps.length - 1].text;
+        const summaryBadge = formatStepSummary(steps);
+        html += '<details class="tool-fold"><summary>' +
+          '<span class="tool-latest">' + esc(headline) + '</span>' +
+          '<span class="tool-count">· ' + esc(summaryBadge) + '</span>' + CHEV +
+          '</summary><div class="tool-items">' + renderStepsHtml(steps) + '</div></details>';
+      }
       if (m.text) {
         html += '<div class="msg-bubble">' + renderMdLite(m.text) + '</div>';
-      }
-      if (showToolsInline) {
-        const latest = m.tools[m.tools.length - 1] || 'Tool call';
-        const stepBadge = m.tools.length === 1 ? '1 step' : m.tools.length + ' steps';
-        let stepsHtml = '';
-        for (let si = 0; si < m.tools.length; si += 1) {
-          stepsHtml += '<div class="tool-step">' + esc(m.tools[si]) + '</div>';
-        }
-        html += '<details class="tool-fold"><summary>' +
-          '<span class="tool-latest">' + esc(latest) + '</span>' +
-          '<span class="tool-count">· ' + stepBadge + '</span>' + CHEV +
-          '</summary><div class="tool-items">' + stepsHtml + '</div></details>';
       }
       if (m.text && !isActiveAssistant) {
         html += copyButtonHtml(m.text);
@@ -3055,21 +3103,25 @@ async function pollThreadChat() {
     if (isBusy) {
       const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
       const fmtElapsed = elapsedSec >= 60 ? (Math.floor(elapsedSec / 60) + 'm ' + (elapsedSec % 60) + 's') : (elapsedSec + 's');
+      const noteHtml = activeLatestNote
+        ? '<div class="live-work-note" id="live-work-note">' + esc(activeLatestNote) + '</div>'
+        : '';
       let toolsSection = '';
-      if (activeTools.length > 0) {
-        const latestTool = activeTools[activeTools.length - 1] || data.currentTool || 'Tool call';
-        const stepBadge = activeTools.length === 1 ? '1 step' : activeTools.length + ' steps';
-        const stepsHtml = activeTools.map((step) => '<div class="tool-step">' + esc(step) + '</div>').join('');
+      if (activeSteps.length > 0) {
+        const latestTool = activeTools.length
+          ? activeTools[activeTools.length - 1].text
+          : (data.currentTool || activeSteps[activeSteps.length - 1].text);
+        const stepBadge = formatStepSummary(activeSteps);
         toolsSection = '<button type="button" class="live-work-toggle" onclick="toggleLiveWork()">' +
           '<span class="live-work-latest" id="live-work-latest">' + esc(latestTool) + '</span>' +
-          '<span class="live-work-count" id="live-work-count">' + stepBadge + '</span>' + CHEV +
-          '</button><div class="live-work-steps" id="live-work-steps">' + stepsHtml + '</div>';
+          '<span class="live-work-count" id="live-work-count">' + esc(stepBadge) + '</span>' + CHEV +
+          '</button><div class="live-work-steps" id="live-work-steps">' + renderStepsHtml(activeSteps) + '</div>';
       }
       html += '<div class="live-work' + (liveWorkOpen ? ' open' : '') + '" id="live-work-card">' +
         '<div class="live-work-head"><i class="dot live"></i>' +
         '<span class="live-work-title" id="live-work-title">' + esc(liveTitle) + '</span>' +
         '<span class="live-work-elapsed" id="work-elapsed">' + fmtElapsed + '</span></div>' +
-        toolsSection + '</div>';
+        noteHtml + toolsSection + '</div>';
       if (!activeBusyTick) {
         activeBusyTick = setInterval(() => {
           const el = document.getElementById('work-elapsed');
