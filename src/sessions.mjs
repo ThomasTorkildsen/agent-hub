@@ -136,16 +136,29 @@ function claudeRegistry() {
   return byPid;
 }
 
+function providerOfCommand(command) {
+  const bin = binaryOf(command);
+  if (PROVIDERS.includes(bin)) return bin;
+  if (/^\d+\.\d+\.\d+/.test(bin) && String(command || "").includes("/claude/")) return "claude";
+  return null;
+}
+
 export function liveHolderIndex() {
   const rows = processes();
   const panes = paneSessions();
   const claude = claudeRegistry();
   const codexCache = new Map();
   const byKey = new Map();
+  const liveTmuxAgents = new Map();
 
   for (const row of rows.values()) {
-    const provider = binaryOf(row.command);
-    if (!PROVIDERS.includes(provider)) continue;
+    const provider = providerOfCommand(row.command);
+    if (!provider) continue;
+    const tmux = tmuxOf(row.pid, rows, panes);
+    if (tmux) {
+      if (!liveTmuxAgents.has(tmux)) liveTmuxAgents.set(tmux, []);
+      liveTmuxAgents.get(tmux).push({ pid: row.pid, provider });
+    }
     const args = row.command.trim().split(/\s+/).slice(1);
     let held = resumeId(provider, args);
     if (provider === "claude") held = claude.get(row.pid) ?? held;
@@ -156,7 +169,21 @@ export function liveHolderIndex() {
     if (!held) continue;
     const key = `${provider}:${held}`;
     if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key).push({ pid: row.pid, tmux: tmuxOf(row.pid, rows, panes) });
+    byKey.get(key).push({ pid: row.pid, tmux });
+  }
+
+  for (const [tmuxSession, meta] of Object.entries(readHubMeta())) {
+    if (!meta?.sessionId || !PROVIDERS.includes(meta.provider)) continue;
+    const procs = liveTmuxAgents.get(tmuxSession);
+    if (!procs?.length) continue;
+    const match = procs.find((p) => p.provider === meta.provider);
+    if (!match) continue;
+    const key = `${meta.provider}:${meta.sessionId}`;
+    const list = byKey.get(key) ?? [];
+    if (!list.some((item) => item.tmux === tmuxSession)) {
+      list.push({ pid: match.pid, tmux: tmuxSession });
+      byKey.set(key, list);
+    }
   }
 
   return (provider, id) => byKey.get(`${provider}:${id}`) ?? [];

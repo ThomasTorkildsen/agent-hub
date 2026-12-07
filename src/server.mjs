@@ -53,7 +53,7 @@ import {
   sendQueuedImmediately,
   sendText,
 } from "./tmux.mjs";
-import { transcribeAudioDataUrl } from "./transcribe.mjs";
+import { stopWhisperServer, transcribeAudioBuffer, transcribeAudioDataUrl, warmWhisperServer } from "./transcribe.mjs";
 import { HTML, MANIFEST, SERVICE_WORKER } from "./ui.mjs";
 import { collectAllUsage } from "./usage.mjs";
 
@@ -939,9 +939,25 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/transcribe/warm") {
+      warmWhisperServer();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/transcribe") {
+      const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+      if (contentType.startsWith("audio/") || contentType === "application/octet-stream") {
+        const audioBytes = await readAttachment(req, 30);
+        const promptHeader = req.headers["x-agent-hub-prompt"]
+          ? decodeURIComponent(String(req.headers["x-agent-hub-prompt"]))
+          : "";
+        const result = await transcribeAudioBuffer(audioBytes, contentType, { prompt: promptHeader });
+        sendJson(res, 200, result);
+        return;
+      }
       const body = await readBody(req, 40 * 1024 * 1024);
-      const result = await transcribeAudioDataUrl(body.dataUrl);
+      const result = await transcribeAudioDataUrl(body.dataUrl, { prompt: body.prompt || "" });
       sendJson(res, 200, result);
       return;
     }
@@ -1092,3 +1108,10 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`agent-hub listening on http://127.0.0.1:${PORT}`);
   startCompletionWatcher(() => buildUnifiedThreads());
 });
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    stopWhisperServer();
+    process.exit(0);
+  });
+}

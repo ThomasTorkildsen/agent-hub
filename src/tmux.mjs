@@ -458,22 +458,22 @@ export async function sendText(name, text, pressEnter = true, provider, submitKe
   const target = isAgent ? await waitForAgentInput(name, provider) : name;
   const isMultiline = str.includes("\n");
   if (str.length > 0) {
-    if (codex || isMultiline) {
-      const bufName = `ah-${process.pid}-${Date.now()}`;
+    if (isAgent || isMultiline || str.length > 200) {
+      const bufName = `ah-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       execFileSync(TMUX, ["load-buffer", "-b", bufName, "-"], {
         input: str,
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000,
       });
       runTmux(["paste-buffer", "-p", "-d", "-b", bufName, "-t", target]);
-      if (pressEnter && !codex) {
-        await delay(70);
+      if (pressEnter) {
+        const settleMs = codex
+          ? Math.min(200, Math.floor(str.length / 40))
+          : Math.min(400, 100 + Math.floor(str.length / 20));
+        if (settleMs > 0) await delay(settleMs);
       }
     } else {
       runTmux(["send-keys", "-t", target, "-l", "--", str]);
-      if (pressEnter && isAgent) {
-        await delay(50);
-      }
     }
   }
   if (pressEnter) {

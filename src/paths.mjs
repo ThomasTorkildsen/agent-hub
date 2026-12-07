@@ -85,6 +85,10 @@ export const WHISPER_BIN =
   process.env.AGENT_HUB_WHISPER ||
   findBinary("whisper-cli", ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli", "/usr/bin/whisper-cli"]);
 
+export const WHISPER_SERVER_BIN =
+  process.env.AGENT_HUB_WHISPER_SERVER ||
+  findBinary("whisper-server", ["/opt/homebrew/bin/whisper-server", "/usr/local/bin/whisper-server", "/usr/bin/whisper-server"]);
+
 export function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   return DATA_DIR;

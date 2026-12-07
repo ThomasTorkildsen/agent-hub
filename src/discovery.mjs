@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_CWD, DELEGATED_RUNS_DIR } from "./paths.mjs";
-import { codexOpenSession, resumeId } from "./sessions.mjs";
+import { codexOpenSession, liveHolderIndex, resumeId } from "./sessions.mjs";
 
 const HOME = os.homedir();
 
@@ -434,7 +434,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
           const cleaned = cleanClaudeUserText(ev.content);
           if (cleaned && !/^<[a-z][a-z0-9_-]*[\s>]/i.test(cleaned)) {
             queued.push({
-              text: cleaned.slice(0, 2400),
+              text: cleaned.slice(0, 12000),
               atMs: ev.timestamp ? Date.parse(ev.timestamp) || Date.now() : Date.now(),
               source: "cli",
               canSendNow: false,
@@ -457,7 +457,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         if (delivered) {
           const target = queued.findIndex((q) => q.text === delivered);
           if (target >= 0) queued.splice(target, 1);
-          messages.push({ role: "user", text: delivered.slice(0, 2400), tools: [], midTurn: true });
+          messages.push({ role: "user", text: delivered.slice(0, 12000), tools: [], midTurn: true });
         }
         continue;
       }
@@ -480,7 +480,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         if (/^Another Claude session sent a message/i.test(cleaned)) continue;
         const evMs = ev.timestamp ? Date.parse(ev.timestamp) : NaN;
         if (Number.isFinite(evMs)) turnStartedAtMs = evMs;
-        messages.push({ role: "user", text: cleaned.slice(0, 2400), tools: [] });
+        messages.push({ role: "user", text: cleaned.slice(0, 12000), tools: [] });
       } else if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
         const texts = [];
         const tools = [];
@@ -765,7 +765,7 @@ export function readCodexChat(sessionId, maxMessages = 28, cursor = "") {
         ) {
           const evMs = ev.timestamp ? Date.parse(ev.timestamp) : NaN;
           if (Number.isFinite(evMs)) turnStartedAtMs = evMs;
-          messages.push({ role: "user", text: text.slice(0, 2000), tools: [] });
+          messages.push({ role: "user", text: text.slice(0, 12000), tools: [] });
         }
       } else if (p.type === "message" && p.role === "assistant") {
         const text = (p.content || [])
@@ -857,7 +857,7 @@ export function readAgyChat(sessionId, maxMessages = 28) {
         const match = raw.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
         const text = (match ? match[1] : raw).trim();
         if (text) {
-          messages.push({ role: "user", text: text.slice(0, 2000), tools: [] });
+          messages.push({ role: "user", text: text.slice(0, 12000), tools: [] });
         }
       } else if (ev.type === "PLANNER_RESPONSE") {
         if (Number.isFinite(evMs)) lastMsgMs = evMs;
@@ -1675,10 +1675,11 @@ function discoverAgyThreads(procTable, force = false, { limit = 8 } = {}) {
     }
   }
 
+  const holdersFor = liveHolderIndex();
   return agyCache.list
     .map((item) => ({
       ...item,
-      status: activeAgyIds.has(item.id) || item.status === "active" ? "active" : "idle",
+      status: activeAgyIds.has(item.id) || holdersFor("agy", item.id).length > 0 || item.status === "active" ? "active" : "idle",
     }))
     .sort((a, b) => {
       if (a.status === "active" && b.status !== "active") return -1;

@@ -733,6 +733,31 @@ html.kb-open #screen-thread {
   color: #fff;
 }
 .msg.user.sending .msg-bubble { opacity: 0.78; }
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+.msg.user .msg-actions { justify-content: flex-end; }
+.msg.assistant .msg-actions { justify-content: flex-start; }
+.msg-copy {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font: 500 11.5px/1 -apple-system, sans-serif;
+  cursor: pointer;
+  min-height: 28px;
+}
+.msg-copy:active { background: var(--surface-2); color: var(--text); }
+.msg-copy.copied { color: var(--ok); }
+.msg-copy svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .msg.user .msg-bubble code {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
@@ -1603,6 +1628,8 @@ let managingThread = false;
 let attachments = [];
 let voice = null;
 let wakeLock = null;
+let keepAwakeVideo = null;
+let messageCopyTexts = [];
 let micGesture = null;
 let audioCtx = null;
 let voiceSamples = [];
@@ -1708,6 +1735,15 @@ const MODEL_CATALOG = {
 let selectedNewEffort = 'high';
 let selectedEditEffort = 'high';
 const CHEV = '<svg class="chev" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
+const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+const KEEP_AWAKE_VIDEO_SRC = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMqbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHNbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABeG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAThzdGJsAAAAuHN0c2QAAAAAAAAAAQAAAKhhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALmF2Y0MBQsAe/+EAFmdCwB7ZHsBEAAADAAQAAAMACDxYuSABAAVoy4PLIAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAApAAAAAAAAAABhzdHRzAAAAAAAAAAEAAAACAABAAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAACAAAAAQAAABxzdHN6AAAAAAAAAAAAAAACAAAChgAAAAoAAAAUc3RjbwAAAAAAAAABAAADWgAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjMuMS4xMDIAAAAIZnJlZQAAAphtZGF0AAACcAYF//9s3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDExMSBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49MSBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTQwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAAA5liIQFv///D0UAAU9/gAAAAAZBmjgK+oA=';
+
+function copyButtonHtml(text) {
+  const idx = messageCopyTexts.length;
+  messageCopyTexts.push(String(text || ''));
+  return '<div class="msg-actions"><button type="button" class="msg-copy" data-copy-idx="' + idx + '" aria-label="Copy message">' + COPY_ICON + '<span>Copy</span></button></div>';
+}
 
 const threadsBody = document.getElementById('threads-body');
 const chatEl = document.getElementById('chat-stream');
@@ -2350,6 +2386,7 @@ async function openThread(item, parents = []) {
   clearAttachment();
   lastChatSig = '';
   autoFollow = true;
+  restoreVoiceDraftIfAny(item);
 
   const thEl = document.getElementById('screen-thread');
   thEl.classList.remove('swiping', 'animating');
@@ -2620,7 +2657,8 @@ async function pollThreadChat() {
 
     const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
     const lastToolsCount = msgs.length && msgs[msgs.length - 1].tools ? msgs[msgs.length - 1].tools.length : 0;
-    const sig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, data.currentTool, data.currentActivity, isBusy, Boolean(data.pendingSession), data.updatedAtMs, qSig, codexHistory?.cursor]);
+    const lastTextLen = msgs.length && msgs[msgs.length - 1].text ? msgs[msgs.length - 1].text.length : 0;
+    const sig = JSON.stringify([msgs.length, msgs.at(-1)?.position, lastToolsCount, lastTextLen, data.currentTool, data.currentActivity, isBusy, Boolean(data.pendingSession), data.updatedAtMs, qSig, codexHistory?.cursor]);
     activeTurnStartMs = isBusy ? (data.turnStartedAtMs || activeTurnStartMs || Date.now()) : null;
     if (!isBusy && activeBusyTick) {
       clearInterval(activeBusyTick);
@@ -2628,6 +2666,7 @@ async function pollThreadChat() {
     }
     if (sig === lastChatSig) { markVisibleThreadRead(); return; }
     lastChatSig = sig;
+    messageCopyTexts = [];
 
     let html = codexHistory?.cursor ? '<button type="button" class="s-btn load-history" onclick="loadOlderCodexHistory()">Load older messages</button>' : '';
     for (const m of msgs) {
@@ -2648,10 +2687,13 @@ async function pollThreadChat() {
           '<span class="tool-count">· ' + stepBadge + '</span>' + CHEV +
           '</summary><div class="tool-items">' + stepsHtml + '</div></details>';
       }
+      if (m.text) {
+        html += copyButtonHtml(m.text);
+      }
       html += '</div>';
     }
     for (const item of sendingItems) {
-      html += '<div class="msg user sending"><div class="msg-bubble">' + renderMdLite(item.text) + '</div></div>';
+      html += '<div class="msg user sending"><div class="msg-bubble">' + renderMdLite(item.text) + '</div>' + copyButtonHtml(item.text) + '</div>';
     }
     if (isBusy) {
       const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
@@ -2785,6 +2827,39 @@ for (const el of [chatEl, consoleEl]) {
   });
 }
 
+chatEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button.msg-copy[data-copy-idx]');
+  if (!btn) return;
+  const text = messageCopyTexts[Number(btn.dataset.copyIdx)];
+  if (!text) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch {}
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  if (!ok) return;
+  btn.classList.add('copied');
+  btn.innerHTML = CHECK_ICON + '<span>Copied</span>';
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => {
+    if (!btn.isConnected) return;
+    btn.classList.remove('copied');
+    btn.innerHTML = COPY_ICON + '<span>Copy</span>';
+  }, 1500);
+});
+
 window.scrollToBottom = (force) => {
   const el = activeScroller();
   if (force || autoFollow) {
@@ -2815,10 +2890,106 @@ window.sendLiteral = async (text) => {
 function stopWaveAnim() {
   if (waveRaf) cancelAnimationFrame(waveRaf);
   waveRaf = null;
+  if (voice?.processor) {
+    try { voice.processor.disconnect(); } catch {}
+    voice.processor = null;
+  }
   if (audioCtx) {
     void audioCtx.close().catch(() => {});
     audioCtx = null;
   }
+}
+
+function voiceDraftStorageKey(thread) {
+  if (!thread?.id) return null;
+  return 'agent-hub:voice-draft:' + (thread.provider || 'any') + ':' + thread.id;
+}
+
+function saveVoiceDraftBackup(session) {
+  const key = voiceDraftStorageKey(session?.thread);
+  if (!key) return;
+  const text = String(session.transcribedText || '').trim();
+  try {
+    if (text) localStorage.setItem(key, text);
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
+function clearVoiceDraftBackup(thread) {
+  const key = voiceDraftStorageKey(thread);
+  if (!key) return;
+  try { localStorage.removeItem(key); } catch {}
+}
+
+function restoreVoiceDraftIfAny(thread) {
+  const key = voiceDraftStorageKey(thread);
+  if (!key || promptEl.value.trim()) return;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && saved.trim()) {
+      promptEl.value = saved.trim();
+      localStorage.removeItem(key);
+      requestAnimationFrame(autoSizePrompt);
+    }
+  } catch {}
+}
+
+function downsampleToInt16(float32, inputRate, targetRate) {
+  if (inputRate <= targetRate) {
+    const out = new Int16Array(float32.length);
+    for (let i = 0; i < float32.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, float32[i]));
+      out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+    }
+    return out;
+  }
+  const ratio = inputRate / targetRate;
+  const outLen = Math.floor(float32.length / ratio);
+  const out = new Int16Array(outLen);
+  let pos = 0;
+  for (let i = 0; i < outLen; i += 1) {
+    const nextPos = Math.min(float32.length, Math.round((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = pos; j < nextPos; j += 1) {
+      sum += float32[j];
+      count += 1;
+    }
+    const sample = count ? sum / count : 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    out[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+    pos = nextPos;
+  }
+  return out;
+}
+
+function encodeWavFromInt16(chunks, totalSamples, sampleRate = 16000) {
+  const dataBytes = totalSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  const pcmView = new Int16Array(buffer, 44, totalSamples);
+  let offset = 0;
+  for (const chunk of chunks) {
+    pcmView.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 function drawVoiceWave() {
@@ -2854,19 +3025,66 @@ function drawVoiceWave() {
   ctx.globalAlpha = 1;
 }
 
-function startLiveWaveform(stream) {
+function startAudioPipeline(session, stream) {
   stopWaveAnim();
   voiceSamples = [];
   drawVoiceWave();
   const Audio = window.AudioContext || window.webkitAudioContext;
-  if (!Audio) return;
+  if (!Audio) return false;
   try {
     const context = new Audio();
     audioCtx = context;
     void context.resume().catch(() => {});
+    const source = context.createMediaStreamSource(stream);
     const analyser = context.createAnalyser();
     analyser.fftSize = 256;
-    context.createMediaStreamSource(stream).connect(analyser);
+    source.connect(analyser);
+
+    if (typeof context.createScriptProcessor === 'function') {
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      const silent = context.createGain();
+      silent.gain.value = 0;
+      session.processor = processor;
+      session.pcmMode = true;
+      session.pcmChunks = [];
+      session.pcmSamples = 0;
+      session.batchStartedAtMs = Date.now();
+      session.lastSpeechAtMs = 0;
+      session.batchHasSpeech = false;
+
+      processor.onaudioprocess = (event) => {
+        if (voice !== session || session.phase !== 'recording') return;
+        const input = event.inputBuffer.getChannelData(0);
+        let energy = 0;
+        let peak = 0;
+        for (let i = 0; i < input.length; i += 1) {
+          const s = input[i];
+          energy += s * s;
+          const a = Math.abs(s);
+          if (a > peak) peak = a;
+        }
+        const rms = Math.sqrt(energy / input.length);
+        const now = Date.now();
+        if (rms > 0.012 || peak > 0.04) {
+          session.lastSpeechAtMs = now;
+          session.batchHasSpeech = true;
+        }
+        const int16 = downsampleToInt16(input, context.sampleRate, 16000);
+        session.pcmChunks.push(int16);
+        session.pcmSamples += int16.length;
+
+        const batchSec = session.pcmSamples / 16000;
+        const silenceMs = now - (session.lastSpeechAtMs || session.batchStartedAtMs);
+        if ((batchSec >= 10 && silenceMs >= 450) || batchSec >= 20) {
+          flushPcmBatch(session, false);
+        }
+      };
+
+      source.connect(processor);
+      processor.connect(silent);
+      silent.connect(context.destination);
+    }
+
     const values = new Uint8Array(analyser.fftSize);
     let lastSample = 0;
     const tick = (now) => {
@@ -2887,7 +3105,93 @@ function startLiveWaveform(stream) {
       waveRaf = requestAnimationFrame(tick);
     };
     waveRaf = requestAnimationFrame(tick);
-  } catch {}
+    return Boolean(session.pcmMode);
+  } catch {
+    return false;
+  }
+}
+
+async function uploadAudioBatch(session, blob) {
+  const controller = new AbortController();
+  session.controller = controller;
+  const headers = { 'content-type': blob.type || 'audio/wav' };
+  const tailPrompt = String(session.transcribedText || '').trim().slice(-180);
+  if (tailPrompt) headers['x-agent-hub-prompt'] = encodeURIComponent(tailPrompt);
+  try {
+    const response = await fetch('/api/transcribe', {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: blob,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Transcription failed.');
+    return String(result.text || '').trim();
+  } finally {
+    if (session.controller === controller) session.controller = null;
+  }
+}
+
+function flushPcmBatch(session, isFinal) {
+  if (!session.pcmMode || !session.pcmSamples) return;
+  const minSamples = isFinal ? 3200 : 8000;
+  const chunks = session.pcmChunks;
+  const totalSamples = session.pcmSamples;
+  const hadSpeech = session.batchHasSpeech;
+  session.pcmChunks = [];
+  session.pcmSamples = 0;
+  session.batchStartedAtMs = Date.now();
+  session.batchHasSpeech = false;
+
+  if (totalSamples < minSamples) return;
+  if (!isFinal && !hadSpeech) return;
+
+  const wavBlob = encodeWavFromInt16(chunks, totalSamples, 16000);
+  session.pendingBatches = (session.pendingBatches || 0) + 1;
+  session.batchChain = (session.batchChain || Promise.resolve()).then(async () => {
+    if (session.cancelled) return;
+    try {
+      const piece = await uploadAudioBatch(session, wavBlob);
+      if (session.cancelled) return;
+      if (piece) {
+        session.transcribedText = session.transcribedText
+          ? session.transcribedText + ' ' + piece
+          : piece;
+        saveVoiceDraftBackup(session);
+        if (voice === session) renderVoice();
+      }
+    } catch (err) {
+      if (!session.cancelled) {
+        session.failedBlobs = session.failedBlobs || [];
+        session.failedBlobs.push(wavBlob);
+        session.lastBatchError = err?.message || 'Transcription failed.';
+      }
+    } finally {
+      session.pendingBatches = Math.max(0, (session.pendingBatches || 1) - 1);
+      if (voice === session && session.phase === 'interrupted') {
+        updateInterruptedHint(session);
+        renderVoice();
+      }
+    }
+  });
+}
+
+function wordCount(text) {
+  const clean = String(text || '').trim();
+  return clean ? clean.split(/\\s+/).length : 0;
+}
+
+function updateInterruptedHint(session) {
+  const words = wordCount(session.transcribedText);
+  const sec = session.elapsedSeconds || 0;
+  const dur = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  if (session.pendingBatches > 0) {
+    session.message = 'Saving audio (' + dur + ') …';
+  } else if (words > 0) {
+    session.message = words + ' words saved (' + dur + ') — insert draft or send';
+  } else {
+    session.message = 'Audio saved (' + dur + ') — insert draft or send';
+  }
 }
 
 function renderVoice() {
@@ -2938,6 +3242,9 @@ function renderVoice() {
       } else {
         title = 'Release for draft';
       }
+    } else {
+      const savedWords = wordCount(voice.transcribedText);
+      if (savedWords > 0) detail = savedWords + ' words transcribed';
     }
   }
   if (phase === 'transcribing') {
@@ -3002,24 +3309,65 @@ function releaseWakeLock() {
   }
 }
 
+function startKeepAwake() {
+  void requestWakeLock();
+  try {
+    if (!keepAwakeVideo) {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.loop = true;
+      v.playsInline = true;
+      v.setAttribute('muted', '');
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
+      v.setAttribute('aria-hidden', 'true');
+      v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;left:0;top:0;z-index:-1';
+      v.src = KEEP_AWAKE_VIDEO_SRC;
+      document.body.appendChild(v);
+      keepAwakeVideo = v;
+    }
+    const p = keepAwakeVideo.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
+
+function stopKeepAwake() {
+  releaseWakeLock();
+  if (keepAwakeVideo) {
+    try { keepAwakeVideo.pause(); } catch {}
+  }
+}
+
 function stopVoiceCapture(session) {
   clearInterval(session.clock);
   stopWaveAnim();
-  releaseWakeLock();
+  stopKeepAwake();
   for (const track of session.stream?.getTracks() || []) track.stop();
 }
 
 function preserveInterruptedRecording(session) {
   if (voice !== session || session.phase === 'interrupted' || session.phase === 'transcribing') return;
+  if (session.pcmMode) {
+    flushPcmBatch(session, true);
+    stopVoiceCapture(session);
+    const hasContent = Boolean(session.transcribedText || session.pendingBatches > 0 || session.failedBlobs?.length);
+    if (hasContent) {
+      session.mode = 'tap';
+      session.phase = 'interrupted';
+      updateInterruptedHint(session);
+      renderVoice();
+      return;
+    }
+    showDictationError(session, 'Recording stopped.');
+    return;
+  }
   stopVoiceCapture(session);
   const blob = new Blob(session.chunks || [], { type: session.mime || 'audio/mp4' });
   if (blob.size >= 64) {
     session.blob = blob;
     session.mode = 'tap';
     session.phase = 'interrupted';
-    const sec = session.elapsedSeconds || 0;
-    const dur = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
-    session.message = 'Audio saved (' + dur + ') — insert draft or send';
+    updateInterruptedHint(session);
     renderVoice();
     return;
   }
@@ -3030,21 +3378,25 @@ document.addEventListener('visibilitychange', () => {
   const session = voice;
   if (!session) return;
   if (document.visibilityState === 'hidden') {
-    if (session.phase === 'recording' && session.recorder?.state === 'recording') {
-      try { session.recorder.requestData(); } catch {}
+    if (session.phase === 'recording') {
+      if (session.pcmMode && session.pcmSamples >= 16000) {
+        flushPcmBatch(session, false);
+      } else if (session.recorder?.state === 'recording') {
+        try { session.recorder.requestData(); } catch {}
+      }
     }
     return;
   }
   if (session.phase === 'recording') {
     const tracks = session.stream?.getAudioTracks?.() || [];
     const trackEnded = tracks.length > 0 && tracks.every((track) => track.readyState === 'ended');
-    if (trackEnded || session.recorder?.state === 'inactive') {
+    if (trackEnded || (!session.pcmMode && session.recorder?.state === 'inactive')) {
       preserveInterruptedRecording(session);
       return;
     }
-    void requestWakeLock();
+    startKeepAwake();
   } else if (session.phase === 'opening') {
-    void requestWakeLock();
+    startKeepAwake();
   }
 });
 
@@ -3053,6 +3405,7 @@ window.cancelDictation = () => {
   voice = null;
   micGesture = null;
   if (session) {
+    session.cancelled = true;
     session.controller?.abort();
     if (session.recorder?.state === 'recording') {
       try { session.recorder.stop(); } catch {}
@@ -3061,6 +3414,7 @@ window.cancelDictation = () => {
       try { session.recognition.abort(); } catch {}
     }
     stopVoiceCapture(session);
+    clearVoiceDraftBackup(session.thread);
   }
   renderVoice();
 };
@@ -3077,9 +3431,11 @@ function showDictationError(session, message, retry = false) {
 async function deliverDictation(session, text) {
   if (voice !== session || openItem !== session.thread) return;
   if (!text.trim()) {
+    clearVoiceDraftBackup(session.thread);
     showDictationError(session, 'No speech detected in recording.');
     return;
   }
+  clearVoiceDraftBackup(session.thread);
   if (session.action === 'draft') {
     cancelDictation();
     appendDictatedText(text);
@@ -3100,30 +3456,51 @@ async function deliverDictation(session, text) {
   }
 }
 
-async function transcribeRecording(session) {
-  if (voice !== session || !session.blob) return;
-  const controller = new AbortController();
-  session.controller = controller;
+async function finishPcmSession(session) {
+  if (voice !== session) return;
   try {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('Could not read audio recording.'));
-      reader.readAsDataURL(session.blob);
-    });
-    const response = await fetch('/api/transcribe', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({ dataUrl }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Transcription failed.');
-    await deliverDictation(session, String(result.text || ''));
+    if (session.batchChain) await session.batchChain;
+    if (voice !== session || session.cancelled) return;
+    if (session.failedBlobs?.length) {
+      const remaining = [];
+      for (const blob of session.failedBlobs) {
+        try {
+          const piece = await uploadAudioBatch(session, blob);
+          if (piece) {
+            session.transcribedText = session.transcribedText
+              ? session.transcribedText + ' ' + piece
+              : piece;
+            saveVoiceDraftBackup(session);
+          }
+        } catch (err) {
+          remaining.push(blob);
+          session.lastBatchError = err?.message || 'Transcription failed.';
+        }
+      }
+      session.failedBlobs = remaining;
+      if (remaining.length) {
+        showDictationError(session, session.lastBatchError || 'Try again.', true);
+        return;
+      }
+    }
+    await deliverDictation(session, String(session.transcribedText || ''));
   } catch (err) {
-    if (!controller.signal.aborted) showDictationError(session, err.message || 'Try again.', true);
-  } finally {
-    session.controller = null;
+    if (!session.cancelled) showDictationError(session, err?.message || 'Try again.', true);
+  }
+}
+
+async function transcribeRecording(session) {
+  if (voice !== session) return;
+  if (session.pcmMode) {
+    await finishPcmSession(session);
+    return;
+  }
+  if (!session.blob) return;
+  try {
+    const text = await uploadAudioBatch(session, session.blob);
+    await deliverDictation(session, text);
+  } catch (err) {
+    if (!session.cancelled) showDictationError(session, err.message || 'Try again.', true);
   }
 }
 
@@ -3144,6 +3521,15 @@ window.finishDictation = (action) => {
   session.action = action;
   session.mode = 'tap';
   session.phase = 'transcribing';
+  if (session.pcmMode) {
+    if (previousPhase === 'recording') {
+      flushPcmBatch(session, true);
+      stopVoiceCapture(session);
+    }
+    renderVoice();
+    void finishPcmSession(session);
+    return;
+  }
   clearInterval(session.clock);
   stopWaveAnim();
   renderVoice();
@@ -3201,11 +3587,24 @@ function startVoiceClock(session) {
 
 async function beginDictation(mode) {
   if (!openItem || voice || sendingPrompt) return;
-  const session = { thread: openItem, phase: 'opening', mode, action: 'draft', chunks: [], elapsedSeconds: 0 };
+  const session = {
+    thread: openItem,
+    phase: 'opening',
+    mode,
+    action: 'draft',
+    chunks: [],
+    elapsedSeconds: 0,
+    transcribedText: '',
+    pendingBatches: 0,
+    failedBlobs: [],
+    batchChain: Promise.resolve(),
+    pcmMode: false,
+  };
   voice = session;
   renderVoice();
-  void requestWakeLock();
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+  startKeepAwake();
+  fetch('/api/transcribe/warm', { method: 'POST' }).catch(() => {});
+  if (!navigator.mediaDevices?.getUserMedia) {
     beginBrowserDictation(session);
     return;
   }
@@ -3214,7 +3613,24 @@ async function beginDictation(mode) {
     session.stream = stream;
     if (voice !== session) {
       for (const track of stream.getTracks()) track.stop();
-      releaseWakeLock();
+      stopKeepAwake();
+      return;
+    }
+    startKeepAwake();
+    const pcmStarted = startAudioPipeline(session, stream);
+    if (pcmStarted) {
+      for (const track of stream.getAudioTracks()) {
+        track.addEventListener('ended', () => {
+          if (voice !== session || session.phase !== 'recording') return;
+          preserveInterruptedRecording(session);
+        });
+      }
+      startVoiceClock(session);
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      stopVoiceCapture(session);
+      beginBrowserDictation(session);
       return;
     }
     const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((type) => MediaRecorder.isTypeSupported?.(type));
@@ -3250,7 +3666,6 @@ async function beginDictation(mode) {
     }
     recorder.start(1000);
     startVoiceClock(session);
-    startLiveWaveform(stream);
   } catch (err) {
     const message = err?.name === 'NotAllowedError'
       ? 'Grant Agent Hub microphone access and try again.'
