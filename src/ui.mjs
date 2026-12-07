@@ -1481,44 +1481,6 @@ html.kb-open .composer {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-.reset-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 16px;
-  border-bottom: 0.5px solid var(--sep);
-}
-.reset-row:last-child { border-bottom: 0; }
-.reset-label {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.reset-label .reset-prov {
-  color: var(--text-2);
-  font-weight: 500;
-}
-.reset-time {
-  flex: none;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.reset-stamp {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.25;
-}
-.reset-rem {
-  font-size: 11.5px;
-  color: var(--text-3);
-  line-height: 1.25;
-  margin-top: 1px;
-}
 .usage-row {
   padding: 12px 16px;
   border-bottom: 0.5px solid var(--sep);
@@ -4828,69 +4790,6 @@ async function fetchUsage(force = false) {
     const updatedTxt = fmtUpdatedAt(data.updatedAt);
     if (updatedTxt) {
       html += '<div class="usage-updated" id="usage-updated">' + esc(updatedTxt) + '</div>';
-    }
-    const upcoming = [];
-    for (const p of data.providers || []) {
-      const visible = (p.windows || []).filter((w) => !(p.id === 'agy' && w.usedPercent === 0 && !w.resetsAt));
-      for (const w of visible) {
-        const parts = fmtResetParts(w.resetsAt);
-        if (!parts) continue;
-        const winLabel = shortUsageLabel(w.label);
-        const dup = upcoming.find(
-          (item) => item.providerId === p.id && Math.abs(item.ms - parts.ms) <= 120000,
-        );
-        if (dup) {
-          if (!dup.labels.includes(winLabel)) dup.labels.push(winLabel);
-        } else {
-          upcoming.push({
-            providerId: p.id,
-            providerName: p.name,
-            labels: [winLabel],
-            ms: parts.ms,
-            rem: parts.rem,
-            stamp: parts.stamp,
-          });
-        }
-      }
-      const bankedCredits = Array.isArray(p.bankedResets?.credits) ? p.bankedResets.credits : [];
-      if (bankedCredits.length) {
-        for (let ci = 0; ci < bankedCredits.length; ci += 1) {
-          const parts = fmtResetParts(bankedCredits[ci].expiresAt);
-          if (!parts) continue;
-          const label = bankedCredits.length > 1 ? 'Banked reset #' + (ci + 1) + ' expires' : 'Banked reset expires';
-          upcoming.push({
-            providerId: p.id,
-            providerName: p.name,
-            labels: [label],
-            ms: parts.ms,
-            rem: parts.rem,
-            stamp: parts.stamp,
-          });
-        }
-      } else if (p.bankedResets?.nextExpiresAt) {
-        const parts = fmtResetParts(p.bankedResets.nextExpiresAt);
-        if (parts) {
-          upcoming.push({
-            providerId: p.id,
-            providerName: p.name,
-            labels: ['Banked reset expires'],
-            ms: parts.ms,
-            rem: parts.rem,
-            stamp: parts.stamp,
-          });
-        }
-      }
-    }
-    upcoming.sort((a, b) => a.ms - b.ms);
-    if (upcoming.length) {
-      html += '<div class="sec-label"><span>Next resets</span><span class="sec-sub">' + upcoming.length + ' active</span></div>';
-      for (const item of upcoming) {
-        const remLabel = item.rem === 'now' ? 'now' : 'in ' + item.rem;
-        html += '<div class="reset-row">' + logoHtml(item.providerId, false) +
-          '<div class="reset-label"><span class="reset-prov">' + esc(item.providerName) + '</span> · ' + esc(item.labels.join(' / ')) + '</div>' +
-          '<div class="reset-time"><div class="reset-stamp">' + esc(item.stamp) + '</div><div class="reset-rem">' + esc(remLabel) + '</div></div>' +
-          '</div>';
-      }
     }
     for (const p of data.providers || []) {
       const subParts = [];
