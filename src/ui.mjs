@@ -467,42 +467,64 @@ html.kb-open #screen-thread {
 .sub-title { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-sub { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Ghostty-style Status Lanes & Cards */
+/* Clean Flat Status Sections (Mobile-first) */
 .tb-topbar {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 8px 14px 0;
+  padding: 8px 16px 0;
 }
-.tb-lanes {
+.tb-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px 4px;
 }
-.tb-lane {
-  background: #14171d;
-  border-radius: 14px;
-  overflow: hidden;
-  border: 0.5px solid rgba(255, 255, 255, 0.055);
+.tb-section + .tb-section {
+  margin-top: 6px;
+  border-top: 0.5px solid var(--sep);
 }
-.tb-lane.other { background: #17191d; }
-.tb-lane-head {
+.tb-sec-head {
   appearance: none;
   border: 0;
   background: transparent;
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 12px;
-  color: var(--text);
-  font: 600 12.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  gap: 8px;
+  padding: 14px 16px 6px;
+  color: var(--text-2);
+  font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  letter-spacing: 0.015em;
   text-align: left;
   cursor: pointer;
 }
-.tb-lane-head:active { background: rgba(255, 255, 255, 0.04); }
-.tb-lane-chev {
+.tb-section:first-child .tb-sec-head { padding-top: 12px; }
+.tb-section.collapsed .tb-sec-head { padding-bottom: 12px; }
+.tb-sec-head:active { opacity: 0.7; }
+.tb-status-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tb-status-icon svg { width: 14px; height: 14px; display: block; }
+.tb-sec-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-sec-count {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.tb-sec-chev {
   width: 11px;
   height: 11px;
   stroke: var(--text-3);
@@ -513,246 +535,123 @@ html.kb-open #screen-thread {
   flex: none;
   transition: transform 150ms ease;
 }
-.tb-lane.collapsed .tb-lane-chev { transform: rotate(-90deg); }
-.tb-status-icon {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.tb-status-icon svg { width: 14px; height: 14px; display: block; }
-.tb-lane-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tb-lane-count {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-3);
-}
-.tb-lane-body {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 0 7px 7px;
-}
-.tb-lane.collapsed .tb-lane-body { display: none; }
+.tb-section.collapsed .tb-sec-chev { transform: rotate(-90deg); }
+.tb-sec-body { display: block; }
+.tb-section.collapsed .tb-sec-body { display: none; }
 .tb-proj-head {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 4px 1px;
+  gap: 6px;
+  padding: 6px 16px 3px 28px;
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--text-2);
+  color: var(--text-3);
+  text-align: left;
 }
 .tb-proj-head svg { width: 12px; height: 12px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .tb-proj-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tb-card-wrap {
-  border-radius: 12px;
+
+.row.tb-row {
+  align-items: flex-start;
+  padding: 11px 16px 11px 10px;
+  gap: 10px;
 }
-.tb-card-wrap[data-close] > .tb-card {
-  background: #1d2129;
-  border-radius: 12px;
-}
-.tb-card-wrap[data-close] > .tb-card.unread {
-  background: #193148;
-}
-.tb-card-wrap .row-swipe-action {
-  inset: 0 0 0 auto;
-  width: calc(var(--close-width) - 8px);
-  border-radius: 12px;
-}
-.tb-card {
+.row.tb-row .unread-dot { margin-top: 7px; }
+.row.tb-row .logo-wrap { margin-top: 1px; }
+.row.tb-row .chev { margin-top: 5px; }
+.tb-row-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 10px 11px;
-  border-radius: 12px;
-  background: #1d2129;
-  border: 0.5px solid rgba(255, 255, 255, 0.075);
-  width: 100%;
+  align-items: stretch;
+  gap: 3px;
   text-align: left;
-  color: var(--text);
-  cursor: pointer;
 }
-.tb-card.unread {
-  background: #193148;
-  border-color: rgba(123, 184, 255, 0.22);
-}
-.tb-card:active { filter: brightness(1.08); }
-.tb-head {
+.tb-row-top {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
 }
-.tb-avatar {
-  position: relative;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  background: #282c34;
-}
-.tb-avatar.claude { background: #c96442; }
-.tb-avatar.codex { background: #090a0d; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.2); }
-.tb-avatar.agy { background: #14171f; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.14); }
-.tb-avatar img { width: 12px; height: 12px; object-fit: contain; display: block; }
-.tb-avatar.claude img, .tb-avatar.codex img { filter: brightness(0) invert(1); }
-.tb-key {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-2);
-  text-decoration: none;
-  letter-spacing: 0.01em;
-  flex: none;
-}
-.tb-key:active { color: var(--text); text-decoration: underline; }
-.tb-working {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
+.tb-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
   font-weight: 500;
-  color: var(--text-2);
-  flex: none;
-}
-.tb-spin {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  border-top-color: var(--text-2);
-  animation: spin 0.75s linear infinite;
-  flex: none;
-}
-.tb-spacer { flex: 1; min-width: 4px; }
-.tb-unread-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #7bb8ff;
-  flex: none;
-}
-.tb-title {
-  font-size: 14px;
-  font-weight: 600;
   line-height: 1.32;
   letter-spacing: -0.015em;
-  color: #f0f0f3;
+  color: #e4e4e7;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+  text-align: left;
 }
-.tb-card.unread .tb-title { font-weight: 700; color: #ffffff; }
-.tb-details {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.tb-meta-row {
+.row.tb-row.unread .tb-row-title { font-weight: 700; color: #ffffff; }
+.tb-row-top .working { margin-top: 4px; }
+.tb-row-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 4px;
+  width: 100%;
+  font-size: 12.5px;
+  line-height: 1.3;
   color: var(--text-2);
   min-width: 0;
 }
-.tb-meta-row svg {
-  width: 11px;
-  height: 11px;
-  flex: none;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.75;
-}
-.tb-meta-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.tb-queued-pill {
-  flex: none;
-  font-size: 10.5px;
+.tb-key {
+  font-size: 12px;
   font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(10, 132, 255, 0.2);
-  color: #7bb8ff;
+  color: var(--text-2);
+  text-decoration: none;
+  flex: none;
 }
-.tb-subagents {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 2px 0 0 4px;
-}
-.tb-sub {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  padding: 2px 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font: 500 11.5px/1.25 -apple-system, sans-serif;
-  text-align: left;
-  cursor: pointer;
-  width: 100%;
-}
-.tb-sub-title {
+.tb-key:active { color: var(--text); text-decoration: underline; }
+.tb-dot-sep { color: var(--text-3); flex: none; }
+.tb-meta-text {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-2);
+  color: var(--text-3);
 }
-.tb-sub.active .tb-sub-title { color: var(--text); }
-.tb-footer {
-  margin-top: 2px;
-  padding-top: 6px;
-  border-top: 0.5px solid rgba(255, 255, 255, 0.08);
-  display: flex;
-  flex-direction: column;
+.tb-diff {
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
-  font-size: 11.5px;
-  color: var(--text-2);
+  font: 500 11.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  margin-left: auto;
 }
-.tb-foot-row {
+.tb-diff-add { color: var(--ok); }
+.tb-diff-del { color: var(--bad); }
+.tb-row-ship {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: 100%;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--text-2);
   min-width: 0;
 }
 .tb-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   color: var(--text);
   font-weight: 500;
   text-decoration: none;
   flex: none;
 }
 .tb-link:active { text-decoration: underline; }
-.tb-link svg, .tb-foot-row svg {
+.tb-link svg, .tb-row-ship svg {
   width: 12px;
   height: 12px;
   flex: none;
@@ -767,29 +666,26 @@ html.kb-open #screen-thread {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  color: var(--text-2);
 }
-.tb-check-bad { color: var(--bad); font-weight: 500; flex: none; }
-.tb-check-pending { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); flex: none; }
-.tb-deploy-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 500; }
-.tb-deploy-bad { display: inline-flex; align-items: center; gap: 4px; color: var(--bad); font-weight: 500; }
-.tb-diff {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: 500 11px/1 var(--mono);
-  font-variant-numeric: tabular-nums;
+.tb-spin {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--text-2);
+  animation: spin 0.75s linear infinite;
   flex: none;
 }
-.tb-diff-add { color: var(--ok); }
-.tb-diff-del { color: var(--bad); }
-.tb-reviewers {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.tb-check-bad { color: var(--bad); font-weight: 500; flex: none; margin-left: auto; }
+.tb-check-pending { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); flex: none; margin-left: auto; }
+.tb-deploy-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 500; flex: none; }
+.tb-deploy-bad { display: inline-flex; align-items: center; gap: 4px; color: var(--bad); font-weight: 500; flex: none; }
+.tb-queued-pill {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64b5ff;
 }
 
 .empty-msg { padding: 36px 20px; text-align: center; color: var(--text-3); font-size: 14px; }
@@ -2645,6 +2541,7 @@ function renderThreadGroup(s, idx) {
 }
 
 let groupByProject = localStorage.getItem('ah_group_by_project') === '1';
+let recentOpen = localStorage.getItem('ah_recent_open') === '1';
 let collapsedLanes = new Set();
 try {
   const savedLanes = JSON.parse(localStorage.getItem('ah_collapsed_lanes') || '[]');
@@ -2666,6 +2563,12 @@ window.toggleProjectGrouping = () => {
 };
 
 function toggleLaneCollapse(laneKey) {
+  if (laneKey === 'recent') {
+    recentOpen = !recentOpen;
+    try { localStorage.setItem('ah_recent_open', recentOpen ? '1' : '0'); } catch {}
+    renderThreads();
+    return;
+  }
   if (collapsedLanes.has(laneKey)) collapsedLanes.delete(laneKey);
   else collapsedLanes.add(laneKey);
   try { localStorage.setItem('ah_collapsed_lanes', JSON.stringify([...collapsedLanes])); } catch {}
@@ -2746,7 +2649,7 @@ function providerCaption(provider) {
   return 'Terminal';
 }
 
-function renderActiveCard(s, idx) {
+function renderActiveRow(s, idx) {
   const unread = isThreadUnread(s);
   const kids = (s.children || []).map((item, index) => ({ item, index })).filter(({ item }) => item.kind !== 'task');
   const canClose = ['claude', 'codex', 'agy'].includes(s.provider) && Boolean(s.tmuxName);
@@ -2757,118 +2660,100 @@ function renderActiveCard(s, idx) {
     (revealed ? '' : ' inert') + (closing ? ' disabled' : '') + '>' +
     (closing ? 'Closing …' : 'Close session') + '</button>' : '';
 
-  const avatarImg = LOGOS[s.provider] ? '<img src="' + LOGOS[s.provider] + '" alt="">' : '';
-  const avatarHtml = '<span class="tb-avatar ' + esc(s.provider || '') + '">' + avatarImg + '</span>';
+  const rowTitle = (s.issue && s.issue.title) ? s.issue.title : stripIssuePrefix(s.title, s.issueKey);
 
   let keyHtml = '';
   if (s.issueKey) {
     const issueUrl = (s.issue && s.issue.url) ? s.issue.url : ('https://linear.app/issue/' + encodeURIComponent(s.issueKey));
     keyHtml = '<a class="tb-key" href="' + esc(issueUrl) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(s.issueKey) + '</a>';
-  } else {
-    keyHtml = '<span class="tb-key">' + esc(providerCaption(s.provider)) + '</span>';
   }
 
-  const workingHtml = s.working
-    ? '<span class="tb-working"><span class="tb-spin" aria-hidden="true"></span><span>Working</span></span>'
-    : '';
-  const unreadDot = unread ? '<span class="tb-unread-dot" aria-label="Unread"></span>' : '';
-
-  const cardTitle = (s.issue && s.issue.title) ? s.issue.title : stripIssuePrefix(s.title, s.issueKey);
-
-  const detailRows = [];
-  const cleanBranch = s.branch && s.branch !== 'main' && s.branch !== 'master' ? s.branch : '';
-  const cleanWorktree = s.worktree && (!s.issueKey || s.worktree.toLowerCase() !== s.issueKey.toLowerCase()) ? s.worktree : '';
-  if (cleanWorktree || cleanBranch) {
-    const gitText = cleanBranch && cleanBranch !== cleanWorktree ? cleanBranch : cleanWorktree;
-    detailRows.push(
-      '<div class="tb-meta-row"><svg viewBox="0 0 16 16"><line x1="4.5" y1="3" x2="4.5" y2="13"/><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M11.5 7c0 2.5-7 1.5-7 4"/></svg>' +
-      '<span class="tb-meta-text">' + esc(gitText) + '</span></div>',
-    );
-  } else if (s.cwd) {
-    detailRows.push('<div class="tb-meta-row"><span class="tb-meta-text">' + esc(s.cwd) + '</span></div>');
+  const metaParts = [];
+  if (s.modelLabel) metaParts.push(s.modelLabel);
+  if (!s.issueKey) {
+    const cleanBranch = s.branch && s.branch !== 'main' && s.branch !== 'master' ? s.branch : '';
+    if (cleanBranch) metaParts.push(cleanBranch);
+    else if (s.cwd) metaParts.push(s.cwd);
   }
-
-  if (s.modelLabel || s.queuedCount > 0) {
-    const queuedHtml = s.queuedCount > 0 ? '<span class="tb-queued-pill">' + s.queuedCount + ' queued</span>' : '';
-    detailRows.push(
-      '<div class="tb-meta-row">' +
-      (s.modelLabel ? '<span class="tb-meta-text">' + esc(s.modelLabel) + '</span>' : '') +
-      queuedHtml + '</div>',
-    );
-  }
-
-  let subHtml = '';
-  if (kids.length) {
-    subHtml += '<div class="tb-subagents">';
-    for (const { item: k, index } of kids) {
-      const activeSub = k.status === 'active';
-      subHtml += '<button type="button" class="tb-sub' + (activeSub ? ' active' : '') + '" data-idx="' + idx + '" data-child="' + index + '">' +
-        '<i class="dot' + (activeSub ? ' live' : '') + '"></i>' +
-        '<span class="tb-sub-title">' + esc(k.title) + '</span>' +
-        '</button>';
-    }
-    subHtml += '</div>';
-  }
+  const metaText = metaParts.join(' · ');
 
   const diff = s.diff && (s.diff.added > 0 || s.diff.removed > 0) ? s.diff : null;
   const diffHtml = diff
     ? '<span class="tb-diff"><span class="tb-diff-add">+' + diff.added + '</span><span class="tb-diff-del">−' + diff.removed + '</span></span>'
     : '';
 
-  let footerRows = [];
+  const metaLineHtml = (keyHtml || metaText || diffHtml)
+    ? '<div class="tb-row-meta">' +
+        keyHtml +
+        (keyHtml && metaText ? '<span class="tb-dot-sep">·</span>' : '') +
+        (metaText ? '<span class="tb-meta-text">' + esc(metaText) + '</span>' : '') +
+        diffHtml +
+      '</div>'
+    : '';
+
+  const shipLines = [];
   if (s.pullRequest) {
     const pr = s.pullRequest;
+    const prLink = '<a class="tb-link" href="' + esc(pr.url) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' +
+      '<svg viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><line x1="4.5" y1="5" x2="4.5" y2="11"/><path d="M9.5 3.5h1a1 1 0 0 1 1 1V11"/></svg>' +
+      '<span>' + esc(pr.reference) + '</span></a>';
+    const statusParts = [pr.statusLabel];
+    if (Array.isArray(pr.reviewers) && pr.reviewers.length) statusParts.push(pr.reviewers.join(', '));
     let checkHtml = '';
     if (pr.failedLint) checkHtml = '<span class="tb-check-bad">Lint failed</span>';
     else if (pr.failedChecksCount > 0) checkHtml = '<span class="tb-check-bad">Checks failed</span>';
     else if (pr.checksPending) checkHtml = '<span class="tb-check-pending"><span class="tb-spin" aria-hidden="true"></span>Checks</span>';
-
-    const prLink = '<a class="tb-link" href="' + esc(pr.url) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' +
-      '<svg viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><line x1="4.5" y1="5" x2="4.5" y2="11"/><path d="M9.5 3.5h1a1 1 0 0 1 1 1V11"/></svg>' +
-      '<span>' + esc(pr.reference) + '</span></a>';
-    footerRows.push(
-      '<div class="tb-foot-row">' + prLink + '<span class="tb-pr-status">' + esc(pr.statusLabel) + '</span><span class="tb-spacer"></span>' + checkHtml + '</div>',
+    shipLines.push(
+      '<div class="tb-row-ship">' + prLink + '<span class="tb-pr-status">' + esc(statusParts.join(' · ')) + '</span>' + checkHtml + '</div>',
     );
-    const hasReviewers = Array.isArray(pr.reviewers) && pr.reviewers.length > 0;
-    if (hasReviewers || diffHtml) {
-      const revHtml = hasReviewers
-        ? '<span class="tb-reviewers"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13c.6-2.2 2.2-3.3 4.5-3.3s3.9 1.1 4.5 3.3"/></svg><span>' + esc(pr.reviewers.join(', ')) + '</span></span>'
-        : '';
-      footerRows.push('<div class="tb-foot-row">' + revHtml + '<span class="tb-spacer"></span>' + diffHtml + '</div>');
-    }
-  } else if (diffHtml) {
-    footerRows.push('<div class="tb-foot-row"><span class="tb-spacer"></span>' + diffHtml + '</div>');
   }
-
   if (s.deployment) {
     const dep = s.deployment;
     let depHtml = '';
     if (dep.state === 'queued') {
       depHtml = '<span>Web deploy queued</span>';
     } else if (dep.state === 'deploying') {
-      depHtml = '<span class="tb-check-pending"><span class="tb-spin" aria-hidden="true"></span>Deploying Web</span>';
+      depHtml = '<span class="tb-check-pending" style="margin-left:0"><span class="tb-spin" aria-hidden="true"></span>Deploying Web</span>';
     } else if (dep.state === 'deployed') {
       const t = dep.atMs ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(dep.atMs)) : '';
-      depHtml = '<span class="tb-deploy-ok"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2 7.2 9.9 10.6 6.3"/></svg>Web deployed</span>' + (t ? '<span class="tb-spacer"></span><span>' + esc(t) + '</span>' : '');
+      depHtml = '<span class="tb-deploy-ok"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2 7.2 9.9 10.6 6.3"/></svg>Web deployed</span>' + (t ? '<span class="tb-dot-sep">·</span><span>' + esc(t) + '</span>' : '');
     } else if (dep.state === 'failed') {
       depHtml = '<span class="tb-deploy-bad">Web deploy failed</span>';
     }
-    if (depHtml) {
-      footerRows.push('<div class="tb-foot-row">' + depHtml + '</div>');
-    }
+    if (depHtml) shipLines.push('<div class="tb-row-ship">' + depHtml + '</div>');
+  }
+  if (s.queuedCount > 0) {
+    shipLines.push('<div class="tb-row-ship"><span class="tb-queued-pill">' + s.queuedCount + ' queued</span></div>');
   }
 
-  const footerHtml = footerRows.length ? '<div class="tb-footer">' + footerRows.join('') + '</div>' : '';
-
-  return '<div class="row-swipe tb-card-wrap"' + swipeAttributes + (revealed ? ' data-revealed' : '') + '>' +
+  let out = '<div class="thread-group"><div class="row-swipe"' + swipeAttributes + (revealed ? ' data-revealed' : '') + '>' +
     closeAction +
-    '<div class="row tb-card' + (unread ? ' unread' : '') + '" role="button" tabindex="0" data-idx="' + idx + '" data-child="-1">' +
-      '<div class="tb-head">' + avatarHtml + keyHtml + workingHtml + '<span class="tb-spacer"></span>' + unreadDot + '</div>' +
-      '<div class="tb-title">' + esc(cardTitle) + '</div>' +
-      (detailRows.length ? '<div class="tb-details">' + detailRows.join('') + '</div>' : '') +
-      subHtml +
-      footerHtml +
+    '<div class="row tb-row' + (unread ? ' unread' : '') + '" role="button" tabindex="0" data-idx="' + idx + '" data-child="-1">' +
+      '<i class="unread-dot"></i>' +
+      logoHtml(s.provider, true) +
+      '<div class="tb-row-main">' +
+        '<div class="tb-row-top"><span class="tb-row-title">' + esc(rowTitle) + '</span>' + (s.working ? WORKING : '') + '</div>' +
+        metaLineHtml +
+        shipLines.join('') +
+      '</div>' + CHEV +
     '</div></div>';
+
+  if (kids.length) {
+    out += '<div class="sub-list">';
+    for (const { item: k, index } of kids) {
+      const kUnread = isThreadUnread(k);
+      const dotCls = k.status === 'active' ? 'dot live' : 'dot';
+      const kSub = [k.modelLabel, k.lastLine].filter(Boolean).join(' · ');
+      out += '<button class="sub-row' + (kUnread ? ' unread' : '') + '" data-idx="' + idx + '" data-child="' + index + '">' +
+        (LOGOS[k.provider] ? '<span class="sub-logo' + (k.status === 'active' ? ' live' : '') + '"><img src="' + LOGOS[k.provider] + '" alt=""></span>' : '<i class="' + dotCls + '"></i>') +
+        '<div class="sub-main"><div class="sub-title">' + esc(k.title) + '</div>' +
+        (kSub ? '<div class="sub-sub">' + esc(kSub) + '</div>' : '') +
+        '</div>' + (k.status === 'active' ? WORKING : '') + CHEV + '</button>';
+    }
+    out += '</div>';
+  }
+  out += '</div>';
+  return out;
 }
 
 function renderThreads() {
@@ -2917,18 +2802,16 @@ function renderThreads() {
       startedLanes[si].progress = 0.25 + 0.5 * (si / Math.max(1, startedLanes.length - 1));
     }
 
-    html += '<div class="tb-lanes">';
     for (const lane of lanes) {
       const isCollapsed = collapsedLanes.has(lane.key);
-      const otherCls = lane.kind === 'other' ? ' other' : '';
       const colCls = isCollapsed ? ' collapsed' : '';
-      html += '<section class="tb-lane' + otherCls + colCls + '">' +
-        '<button type="button" class="tb-lane-head" data-lane-toggle="' + esc(lane.key) + '">' +
-          '<svg class="tb-lane-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
+      html += '<section class="tb-section' + colCls + '">' +
+        '<button type="button" class="tb-sec-head" data-lane-toggle="' + esc(lane.key) + '">' +
           linearStatusIconHtml(lane) +
-          '<span class="tb-lane-title">' + esc(lane.title) + '</span>' +
-          '<span class="tb-lane-count">' + lane.items.length + '</span>' +
-        '</button><div class="tb-lane-body">';
+          '<span class="tb-sec-title">' + esc(lane.title) + '</span>' +
+          '<span class="tb-sec-count">' + lane.items.length + '</span>' +
+          '<svg class="tb-sec-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
+        '</button><div class="tb-sec-body">';
 
       if (groupByProject && lane.kind !== 'other') {
         const projMap = new Map();
@@ -2948,19 +2831,27 @@ function renderThreads() {
         for (const sec of sections) {
           const folderColor = sec.color ? ' style="color:' + esc(sec.color) + '"' : '';
           html += '<div class="tb-proj-head"><svg viewBox="0 0 24 24"' + folderColor + '><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>' + esc(sec.title) + '</span></div>';
-          for (const s of sec.items) html += renderActiveCard(s, threads.indexOf(s));
+          for (const s of sec.items) html += renderActiveRow(s, threads.indexOf(s));
         }
       } else {
-        for (const s of lane.items) html += renderActiveCard(s, threads.indexOf(s));
+        for (const s of lane.items) html += renderActiveRow(s, threads.indexOf(s));
       }
       html += '</div></section>';
     }
-    html += '</div>';
   }
 
   if (recentList.length) {
-    html += '<div class="sec-label"><span>Recent</span></div>';
+    const recentCollapsed = !recentOpen && activeList.length > 0;
+    const recentIcon = '<span class="tb-status-icon" style="color:var(--text-3)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><polyline points="8 4.8 8 8.2 10.3 9.6"/></svg></span>';
+    html += '<section class="tb-section' + (recentCollapsed ? ' collapsed' : '') + '">' +
+      '<button type="button" class="tb-sec-head" data-lane-toggle="recent">' +
+        recentIcon +
+        '<span class="tb-sec-title">Recent</span>' +
+        '<span class="tb-sec-count">' + recentList.length + '</span>' +
+        '<svg class="tb-sec-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
+      '</button><div class="tb-sec-body">';
     for (const s of recentList) html += renderThreadGroup(s, threads.indexOf(s));
+    html += '</div></section>';
   }
   if (!activeList.length && !recentList.length) {
     html = '<div class="empty-msg">No threads yet.</div>';
