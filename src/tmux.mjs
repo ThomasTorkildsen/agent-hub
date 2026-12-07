@@ -311,6 +311,75 @@ function readCodexQueuePreview(lines) {
   return items;
 }
 
+function extractQueuedFromLines(provider, lines) {
+  const trimmedLines = [...lines];
+  while (trimmedLines.length > 0 && !trimmedLines[trimmedLines.length - 1].trim()) trimmedLines.pop();
+  const tail = trimmedLines.slice(-28);
+  if (tail.length === 0) return [];
+  const tailJoined = tail.join("\n");
+  const isSendingToAgent = /sending\s+to\s+agent/i.test(tailJoined);
+  const hasQueueCue =
+    isSendingToAgent ||
+    /queued\s+message|edit\s+queued|alt\+m\s+to\s+send\s+immediately|ctrl\+x\s+ctrl\+s\s+to\s+send\s+now|tab\s+to\s+queue/i.test(
+      tailJoined,
+    );
+
+  const items = [];
+  if (provider === "agy" && hasQueueCue) {
+    let promptIdx = -1;
+    for (let i = tail.length - 1; i >= 0; i -= 1) {
+      if (/^\s*>\s*/.test(tail[i])) {
+        promptIdx = i;
+        break;
+      }
+    }
+    const searchEnd = promptIdx > 0 ? promptIdx : tail.length;
+    const searchStart = Math.max(0, searchEnd - 14);
+    for (let i = searchStart; i < searchEnd; i += 1) {
+      const m = tail[i].match(/^\s*[▸▹▶]\s+(.+)$/);
+      if (!m) continue;
+      const text = cleanQueuedLine(m[1]);
+      if (!text || /^Thought\s+for\s+\d/i.test(text)) continue;
+      items.push({
+        text,
+        truncated: /(?:\.{3}|…)$/.test(text),
+        source: "pane",
+        canSendNow: !isSendingToAgent,
+        sendingNow: isSendingToAgent,
+      });
+    }
+    return items;
+  }
+
+  if (provider === "claude" && hasQueueCue) {
+    let promptIdx = -1;
+    for (let i = tail.length - 1; i >= 0; i -= 1) {
+      if (/^\s*[❯>]\s*/.test(tail[i])) {
+        promptIdx = i;
+        break;
+      }
+    }
+    const searchEnd = promptIdx > 0 ? promptIdx : tail.length;
+    const searchStart = Math.max(0, searchEnd - 12);
+    for (let i = searchStart; i < searchEnd; i += 1) {
+      const m = tail[i].match(/^\s*[▸▹❯>›]\s+(.+)$/);
+      if (!m) continue;
+      const text = cleanQueuedLine(m[1]);
+      if (!text) continue;
+      items.push({
+        text,
+        truncated: /(?:\.{3}|…)$/.test(text),
+        source: "pane",
+        canSendNow: !isSendingToAgent,
+        sendingNow: isSendingToAgent,
+      });
+    }
+    return items;
+  }
+
+  return [];
+}
+
 export function extractQueuedFromPane(provider, name) {
   if (!name) return [];
   try {
@@ -319,68 +388,7 @@ export function extractQueuedFromPane(provider, name) {
       return readCodexQueuePreview(capturePlainPane(name, 0).split("\n"));
     }
     const plain = capturePlainPane(name, 45);
-    const lines = plain.split("\n");
-    while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
-    const tail = lines.slice(-28);
-    if (tail.length === 0) return [];
-    const tailJoined = tail.join("\n");
-    const hasQueueCue =
-      /queued\s+message|edit\s+queued|alt\+m\s+to\s+send\s+immediately|ctrl\+x\s+ctrl\+s\s+to\s+send\s+now|tab\s+to\s+queue/i.test(
-        tailJoined,
-      );
-
-    const items = [];
-    if (provider === "agy" && hasQueueCue) {
-      let promptIdx = -1;
-      for (let i = tail.length - 1; i >= 0; i -= 1) {
-        if (/^\s*>\s*/.test(tail[i])) {
-          promptIdx = i;
-          break;
-        }
-      }
-      const searchEnd = promptIdx > 0 ? promptIdx : tail.length;
-      const searchStart = Math.max(0, searchEnd - 14);
-      for (let i = searchStart; i < searchEnd; i += 1) {
-        const m = tail[i].match(/^\s*[▸▹▶]\s+(.+)$/);
-        if (!m) continue;
-        const text = cleanQueuedLine(m[1]);
-        if (!text || /^Thought\s+for\s+\d/i.test(text)) continue;
-        items.push({
-          text,
-          truncated: /(?:\.{3}|…)$/.test(text),
-          source: "pane",
-          canSendNow: true,
-        });
-      }
-      return items;
-    }
-
-    if (provider === "claude" && hasQueueCue) {
-      let promptIdx = -1;
-      for (let i = tail.length - 1; i >= 0; i -= 1) {
-        if (/^\s*[❯>]\s*/.test(tail[i])) {
-          promptIdx = i;
-          break;
-        }
-      }
-      const searchEnd = promptIdx > 0 ? promptIdx : tail.length;
-      const searchStart = Math.max(0, searchEnd - 12);
-      for (let i = searchStart; i < searchEnd; i += 1) {
-        const m = tail[i].match(/^\s*[▸▹❯>›]\s+(.+)$/);
-        if (!m) continue;
-        const text = cleanQueuedLine(m[1]);
-        if (!text) continue;
-        items.push({
-          text,
-          truncated: /(?:\.{3}|…)$/.test(text),
-          source: "pane",
-          canSendNow: true,
-        });
-      }
-      return items;
-    }
-
-    return [];
+    return extractQueuedFromLines(provider, plain.split("\n"));
   } catch {
     return [];
   }
@@ -608,6 +616,28 @@ function extractActivityFromTurnLines(provider, turnLines) {
   }
 
   return "";
+}
+
+export function inspectLivePane(provider, name) {
+  if (!name || !["claude", "codex", "agy"].includes(provider)) {
+    return { queued: [], status: null, working: null, hasInteractivePrompt: false, sendingNow: false };
+  }
+  try {
+    validateSessionName(name);
+    const rawLines = capturePlainPane(name, 50).split("\n").map((l) => l.replace(/\s+$/, ""));
+    let end = rawLines.length;
+    while (end > 0 && !rawLines[end - 1].trim()) end -= 1;
+    const tailEnd = rawLines.slice(Math.max(0, end - 8), end);
+    const hasInteractivePrompt = tailEnd.some((l) => INTERACTIVE_FOOTER_RE.test(l));
+    const status = hasInteractivePrompt ? null : extractLiveStatusFromLines(provider, rawLines);
+    const queued =
+      provider === "codex" ? readCodexQueuePreview(rawLines) : extractQueuedFromLines(provider, rawLines);
+    const sendingNow = queued.some((item) => item.sendingNow) || /sending\s+to\s+agent/i.test(rawLines.slice(-18).join("\n"));
+    const working = !hasInteractivePrompt && Boolean(status || sendingNow);
+    return { queued, status, working, hasInteractivePrompt, sendingNow };
+  } catch {
+    return { queued: [], status: null, working: null, hasInteractivePrompt: false, sendingNow: false };
+  }
 }
 
 export function extractLiveStateFromPane(provider, name) {

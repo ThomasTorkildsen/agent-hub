@@ -44,6 +44,7 @@ import {
   extractLiveStateFromPane,
   extractQueuedFromPane,
   extractStreamingFromPane,
+  inspectLivePane,
   getSessionMeta,
   killSession,
   listPanePids,
@@ -389,6 +390,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
   const merged = [];
   const usedHubIds = new Set();
 
+  const paneSendingNow = paneQueue.some((p) => p.sendingNow);
   for (const c of cliQueue) {
     const matchedHub = hubItems.find((h) => !usedHubIds.has(h.id) && queueTextsMatch(c.text, h.text));
     if (matchedHub) usedHubIds.add(matchedHub.id);
@@ -398,7 +400,8 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
       source: "cli",
       state: "queued",
       truncated: false,
-      canSendNow: Boolean(c.canSendNow),
+      canSendNow: Boolean(c.canSendNow) && !paneSendingNow,
+      sendingNow: paneSendingNow,
     });
   }
 
@@ -413,7 +416,8 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
         source: "hub",
         state: "queued",
         truncated: false,
-        canSendNow: Boolean(p.canSendNow),
+        canSendNow: Boolean(p.canSendNow) && !p.sendingNow,
+        sendingNow: Boolean(p.sendingNow),
       });
     } else {
       merged.push({
@@ -422,7 +426,8 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
         source: "pane",
         state: "queued",
         truncated: Boolean(p.truncated),
-        canSendNow: Boolean(p.canSendNow),
+        canSendNow: Boolean(p.canSendNow) && !p.sendingNow,
+        sendingNow: Boolean(p.sendingNow),
       });
     }
   }
@@ -438,10 +443,65 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
       state,
       truncated: false,
       canSendNow: state === "queued" && (provider === "agy" || provider === "claude") && Boolean(isBusy || chat.busy),
+      sendingNow: false,
     });
   }
 
+  const queuedOnly = merged.filter((m) => m.state === "queued");
+  if (queuedOnly.length === 0) {
+    clearSendingNow(keys);
+  } else {
+    const activeSendNow = getSendingNow(keys);
+    if (activeSendNow) {
+      let matchedAny = false;
+      for (const item of queuedOnly) {
+        const matches =
+          activeSendNow.texts.length === 0 ||
+          activeSendNow.texts.some((t) => queueTextsMatch(item.text, t));
+        if (matches) {
+          item.sendingNow = true;
+          item.canSendNow = false;
+          matchedAny = true;
+        }
+      }
+      if (!matchedAny) clearSendingNow(keys);
+    }
+  }
+
   return { tmuxName: liveTmux || tmuxName || null, queued: merged };
+}
+
+const sendingNowByKey = new Map();
+
+function markSendingNow(keys, texts = []) {
+  const entry = {
+    atMs: Date.now(),
+    texts: Array.isArray(texts) ? texts.map((t) => String(t || "").trim()).filter(Boolean) : [],
+  };
+  for (const k of keys) {
+    if (k) sendingNowByKey.set(String(k), entry);
+  }
+}
+
+function getSendingNow(keys) {
+  const now = Date.now();
+  for (const k of keys) {
+    if (!k) continue;
+    const entry = sendingNowByKey.get(String(k));
+    if (!entry) continue;
+    if (now - entry.atMs > 90_000) {
+      sendingNowByKey.delete(String(k));
+      continue;
+    }
+    return entry;
+  }
+  return null;
+}
+
+function clearSendingNow(keys) {
+  for (const k of keys) {
+    if (k) sendingNowByKey.delete(String(k));
+  }
 }
 
 export function ensureToken() {
@@ -630,8 +690,12 @@ function buildUnifiedThreads({ force = false } = {}) {
       }
       thread.tmuxName = hit.name;
       thread.status = "active";
-      const paneQ = extractQueuedFromPane(thread.provider, hit.name);
-      if (paneQ.length > 0) thread.queuedCount = paneQ.length;
+      const paneInfo = inspectLivePane(thread.provider, hit.name);
+      if (paneInfo.queued.length > 0) thread.queuedCount = paneInfo.queued.length;
+      if (paneInfo.working !== null) {
+        thread.paneWorking = paneInfo.working;
+        thread.liveState = paneInfo.working ? "busy" : "idle";
+      }
       const meta = getSessionMeta(hit.name);
       if (meta?.model || meta?.effort) {
         const fmtM = formatModelAndEffort(thread.provider, meta.model || thread.model, meta.effort || thread.effort);
@@ -668,6 +732,7 @@ function buildUnifiedThreads({ force = false } = {}) {
       const labels = { claude: "New Claude session", codex: "New Codex session", agy: "New Antigravity session" };
       displayTitle = labels[resolvedProv] || "New session";
     }
+    const paneInfo = inspectLivePane(resolvedProv, s.name);
     standalone.push({
       id: meta?.sessionId || `tmux:${s.name}`,
       provider: resolvedProv,
@@ -676,6 +741,9 @@ function buildUnifiedThreads({ force = false } = {}) {
       cwd: shortProject(meta?.cwd || s.cwd),
       rawCwd: meta?.cwd || s.cwd,
       status: "active",
+      liveState: paneInfo.working ? "busy" : "idle",
+      paneWorking: paneInfo.working,
+      queuedCount: paneInfo.queued.length || 0,
       model: fmtM.model || null,
       effort: fmtM.effort || null,
       modelLabel: fmtM.label || "",
@@ -690,13 +758,20 @@ function buildUnifiedThreads({ force = false } = {}) {
   const result = [...standalone, ...mac];
   for (const thread of result) {
     thread.hidden = threadKeys(thread).some((key) => hidden.has(key));
-    if (thread.provider === "codex" && UUID.test(thread.id)) {
+    if (typeof thread.paneWorking === "boolean") {
+      thread.working = thread.paneWorking;
+      if (thread.provider === "codex" && UUID.test(thread.id)) {
+        const activity = readCodexActivity(thread.id);
+        thread.readyAtMs = activity?.readyAtMs || null;
+      }
+    } else if (thread.provider === "codex" && UUID.test(thread.id)) {
       const activity = readCodexActivity(thread.id);
       thread.readyAtMs = activity?.readyAtMs || null;
       thread.working = thread.status === "active" && Boolean(activity?.busy);
     } else {
-      thread.working = thread.liveState === "busy";
+      thread.working = ["busy", "working", "running"].includes(thread.liveState);
     }
+    delete thread.paneWorking;
     thread.readAtMs = readAt(thread);
   }
   return result.sort((a, b) => {
@@ -976,6 +1051,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const ensured = ensureThreadTmux(body);
       const ok = sendQueuedImmediately(body.provider || "agy", ensured.name);
+      if (ok) {
+        markSendingNow([ensured.name, body.sessionId], body.texts);
+      }
       sendJson(res, 200, { ok, tmuxName: ensured.name });
       return;
     }

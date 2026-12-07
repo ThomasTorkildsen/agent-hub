@@ -1481,6 +1481,44 @@ html.kb-open .composer {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
+.reset-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 0.5px solid var(--sep);
+}
+.reset-row:last-child { border-bottom: 0; }
+.reset-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reset-label .reset-prov {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.reset-time {
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.reset-stamp {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+.reset-rem {
+  font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.25;
+  margin-top: 1px;
+}
 .usage-row {
   padding: 12px 16px;
   border-bottom: 0.5px solid var(--sep);
@@ -1926,7 +1964,8 @@ function markVisibleThreadRead() {
 window.markAllRead = () => acknowledgeRead(threads.filter((thread) => !thread.hidden));
 let activeTurnStartMs = null;
 let activeBusyTick = null;
-let sendingQueuedNow = false;
+let sendingQueuedState = null;
+let lastQueuedTexts = [];
 let chatTimer = null;
 let chatPollInFlight = false;
 let lastChatSig = '';
@@ -2695,6 +2734,8 @@ async function openThread(item, parents = []) {
   renderThreads();
   activeChildren = Array.isArray(item.children) ? item.children : [];
   pendingEcho = [];
+  sendingQueuedState = null;
+  lastQueuedTexts = [];
   lastChatBusy = false;
   lastChatPendingSession = false;
   clearAttachment();
@@ -2757,6 +2798,8 @@ window.closeThread = ({ toOverview = false, refresh = true } = {}) => {
   threadParents = [];
   activeChildren = [];
   pendingEcho = [];
+  sendingQueuedState = null;
+  lastQueuedTexts = [];
   lastChatBusy = false;
   lastChatPendingSession = false;
   clearAttachment();
@@ -3104,7 +3147,23 @@ function formatElapsedText(startMs) {
   return s + 's';
 }
 
-    const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
+    const openKey = openItem ? (openItem.provider + ':' + (openItem.id || openItem.tmuxName || '')) : '';
+    lastQueuedTexts = queuedItems.map((item) => item.text);
+    if (!queuedItems.length) {
+      sendingQueuedState = null;
+    } else if (sendingQueuedState && (sendingQueuedState.threadKey !== openKey || Date.now() - sendingQueuedState.atMs > 90000)) {
+      sendingQueuedState = null;
+    } else if (sendingQueuedState && sendingQueuedState.texts.length) {
+      const stillPresent = queuedItems.some((item) => sendingQueuedState.texts.some((t) => matchQ(item.text, t)));
+      if (!stillPresent) sendingQueuedState = null;
+    }
+    const isSendingQueued = Boolean(
+      queuedItems.some((item) => item.sendingNow) ||
+      (sendingQueuedState && sendingQueuedState.threadKey === openKey),
+    );
+    const qSig = allPending
+      .map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '') + (item.sendingNow ? '*' : ''))
+      .join('|') + (isSendingQueued ? '#sending' : '');
     const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
     const streamingText = String(data.streamingText || '');
     const promptObj = data.interactivePrompt || null;
@@ -3349,11 +3408,11 @@ function formatElapsedText(startMs) {
       html += '<div class="work-card"><div class="work-top"><i class="dot live"></i><span>' + sendingLabel + '</span></div></div>';
     }
     if (queuedItems.length) {
-      const canSendNow = queuedItems.some((item) => item.canSendNow);
+      const canSendNow = !isSendingQueued && queuedItems.some((item) => item.canSendNow);
       let label = queuedItems.length === 1 ? 'Queued' : 'Queued · ' + queuedItems.length;
-      if (sendingQueuedNow) label = 'Sending to agent...';
+      if (isSendingQueued) label = 'Sending to agent…';
       html += '<div class="queue-block"><div class="queue-head"><span>' + label + '</span>';
-      if (canSendNow && !sendingQueuedNow) {
+      if (canSendNow) {
         html += '<button type="button" class="queue-action" onclick="sendQueuedNow(this)">Send now</button>';
       }
       html += '</div>';
@@ -3361,8 +3420,6 @@ function formatElapsedText(startMs) {
         html += '<div class="msg-bubble queued">' + renderMdLite(item.text) + '</div>';
       }
       html += '</div>';
-    } else {
-      sendingQueuedNow = false;
     }
     chatEl.innerHTML = html || '<div class="empty-msg">No messages yet.</div>';
     if (activeCustomPromptIdx !== null) {
@@ -3462,16 +3519,15 @@ window.respondInteractivePrompt = async (opts) => {
 };
 
 window.sendQueuedNow = async (btn) => {
-  if (!openItem || sendingQueuedNow) return;
-  sendingQueuedNow = true;
-  if (btn) {
-    btn.textContent = 'Sending...';
-    btn.disabled = true;
-  }
-  const headSpan = btn && btn.parentElement ? btn.parentElement.querySelector('span') : null;
-  if (headSpan) headSpan.textContent = 'Sending to agent...';
+  if (!openItem) return;
+  const threadKey = openItem.provider + ':' + (openItem.id || openItem.tmuxName || '');
+  if (sendingQueuedState && sendingQueuedState.threadKey === threadKey) return;
+  sendingQueuedState = { threadKey, atMs: Date.now(), texts: [...lastQueuedTexts] };
+  if (btn) btn.remove();
+  const headSpan = chatEl.querySelector('.queue-head span');
+  if (headSpan) headSpan.textContent = 'Sending to agent…';
   try {
-    await fetch('/api/threads/queue-now', {
+    const r = await fetch('/api/threads/queue-now', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -3480,18 +3536,16 @@ window.sendQueuedNow = async (btn) => {
         sessionId: openItem.id,
         cwd: openItem.rawCwd,
         title: openItem.title,
+        texts: lastQueuedTexts,
       }),
     });
-  } catch {}
+    if (!r.ok) sendingQueuedState = null;
+  } catch {
+    sendingQueuedState = null;
+  }
   lastChatSig = '';
-  setTimeout(() => {
-    pollThreadChat();
-    setTimeout(() => {
-      sendingQueuedNow = false;
-      lastChatSig = '';
-      pollThreadChat();
-    }, 1800);
-  }, 600);
+  lastBaseSig = '';
+  scheduleChatPoll(350);
 };
 
 async function ensureAndStreamRaw() {
@@ -4702,11 +4756,16 @@ function shortUsageLabel(label) {
     .replace(' — ', ' · ');
 }
 
-function fmtReset(iso) {
-  if (!iso) return '';
+function isSameCalendarDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function fmtResetParts(iso) {
+  if (!iso) return null;
   const ms = Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 946684800000) return '';
-  const diff = ms - Date.now();
+  if (!Number.isFinite(ms) || ms < 946684800000) return null;
+  const now = new Date();
+  const diff = ms - now.getTime();
   let rem = 'now';
   if (diff > 0) {
     const m = Math.round(diff / 60000);
@@ -4718,10 +4777,26 @@ function fmtReset(iso) {
     else rem = mm + 'm';
   }
   const date = new Date(ms);
-  const clock = diff < 86400000
-    ? new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date)
-    : new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(date).replace(',', '').replace('.', '');
-  return rem + ' · ' + clock;
+  const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  let stamp = '';
+  if (isSameCalendarDay(date, now)) {
+    stamp = 'Today ' + clock;
+  } else if (isSameCalendarDay(date, tomorrow)) {
+    stamp = 'Tomorrow ' + clock;
+  } else {
+    const dayPart = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+      .format(date)
+      .replace(/,/g, '');
+    stamp = dayPart + ' ' + clock;
+  }
+  return { ms, rem, stamp, clock };
+}
+
+function fmtReset(iso) {
+  const parts = fmtResetParts(iso);
+  if (!parts) return '';
+  return parts.rem + ' · ' + parts.stamp;
 }
 
 function sevCls(pct) {
@@ -4753,6 +4828,41 @@ async function fetchUsage(force = false) {
     const updatedTxt = fmtUpdatedAt(data.updatedAt);
     if (updatedTxt) {
       html += '<div class="usage-updated" id="usage-updated">' + esc(updatedTxt) + '</div>';
+    }
+    const upcoming = [];
+    for (const p of data.providers || []) {
+      const visible = (p.windows || []).filter((w) => !(p.id === 'agy' && w.usedPercent === 0 && !w.resetsAt));
+      for (const w of visible) {
+        const parts = fmtResetParts(w.resetsAt);
+        if (!parts) continue;
+        const winLabel = shortUsageLabel(w.label);
+        const dup = upcoming.find(
+          (item) => item.providerId === p.id && Math.abs(item.ms - parts.ms) <= 120000,
+        );
+        if (dup) {
+          if (!dup.labels.includes(winLabel)) dup.labels.push(winLabel);
+        } else {
+          upcoming.push({
+            providerId: p.id,
+            providerName: p.name,
+            labels: [winLabel],
+            ms: parts.ms,
+            rem: parts.rem,
+            stamp: parts.stamp,
+          });
+        }
+      }
+    }
+    upcoming.sort((a, b) => a.ms - b.ms);
+    if (upcoming.length) {
+      html += '<div class="sec-label"><span>Next resets</span><span class="sec-sub">' + upcoming.length + ' active</span></div>';
+      for (const item of upcoming) {
+        const remLabel = item.rem === 'now' ? 'now' : 'in ' + item.rem;
+        html += '<div class="reset-row">' + logoHtml(item.providerId, false) +
+          '<div class="reset-label"><span class="reset-prov">' + esc(item.providerName) + '</span> · ' + esc(item.labels.join(' / ')) + '</div>' +
+          '<div class="reset-time"><div class="reset-stamp">' + esc(item.stamp) + '</div><div class="reset-rem">' + esc(remLabel) + '</div></div>' +
+          '</div>';
+      }
     }
     for (const p of data.providers || []) {
       const subParts = [];
@@ -4958,13 +5068,14 @@ function providerQuotaSummary(providerId) {
   }
   const rem = typeof primary.remainingPercent === 'number' ? primary.remainingPercent : Math.max(0, 100 - (primary.usedPercent || 0));
   const subParts = [];
+  const resetInfo = fmtResetParts(primary.resetsAt);
   if (providerId === 'claude' && wins.length > 1) {
-    subParts.push('5h · ' + wins[1].remainingPercent + '% wk');
+    subParts.push(resetInfo ? '5h (' + resetInfo.clock + ') · ' + wins[1].remainingPercent + '% wk' : '5h · ' + wins[1].remainingPercent + '% wk');
   } else if (providerId === 'codex' && p.bankedResets && p.bankedResets.available > 0) {
+    if (resetInfo) subParts.push(resetInfo.stamp);
     subParts.push(p.bankedResets.available + ' banked');
-  } else if (primary.resetsAt) {
-    const rTxt = fmtReset(primary.resetsAt);
-    if (rTxt) subParts.push(rTxt);
+  } else if (resetInfo) {
+    subParts.push(resetInfo.rem + ' · ' + resetInfo.stamp);
   }
   return {
     pct: Math.min(100, Math.max(0, primary.usedPercent || 0)),
@@ -5194,7 +5305,7 @@ async function openNotificationThread(href) {
 if (new URLSearchParams(location.search).has('open')) openNotificationThread(location.href);
 else fetchThreads();
 fetchUsage(false);
-setInterval(() => { if (!openItem && tab === 'threads') fetchThreads(false); }, 7000);
+setInterval(() => { if (!openItem && tab === 'threads' && !document.hidden) fetchThreads(false); }, 3000);
 </script>
 </body>
 </html>`;
