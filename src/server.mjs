@@ -17,6 +17,7 @@ import {
   readUnifiedChat,
   shortProject,
 } from "./discovery.mjs";
+import { enrichThread } from "./enrichment.mjs";
 import {
   AGY_BIN,
   ASSETS_DIR,
@@ -775,6 +776,7 @@ function buildUnifiedThreads({ force = false } = {}) {
     }
     delete thread.paneWorking;
     thread.readAtMs = readAt(thread);
+    if (thread.status === "active") enrichThread(thread);
   }
   return result.sort((a, b) => {
     if (a.status === "active" && b.status !== "active") return -1;

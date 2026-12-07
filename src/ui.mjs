@@ -151,7 +151,7 @@ html.kb-open #screen-thread {
 }
 .nav-btn:active { background: var(--surface-2); color: var(--text); }
 .nav-btn.primary { color: var(--blue); }
-.nav-btn.active { color: var(--text); }
+.nav-btn.active { color: var(--text); background: var(--surface-2); }
 .nav-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .nav-btn .badge-dot {
   position: absolute;
@@ -466,6 +466,331 @@ html.kb-open #screen-thread {
 .sub-main { flex: 1; min-width: 0; }
 .sub-title { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-sub { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Ghostty-style Status Lanes & Cards */
+.tb-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 8px 14px 0;
+}
+.tb-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 4px;
+}
+.tb-lane {
+  background: #14171d;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 0.5px solid rgba(255, 255, 255, 0.055);
+}
+.tb-lane.other { background: #17191d; }
+.tb-lane-head {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  color: var(--text);
+  font: 600 12.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.tb-lane-head:active { background: rgba(255, 255, 255, 0.04); }
+.tb-lane-chev {
+  width: 11px;
+  height: 11px;
+  stroke: var(--text-3);
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  transition: transform 150ms ease;
+}
+.tb-lane.collapsed .tb-lane-chev { transform: rotate(-90deg); }
+.tb-status-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tb-status-icon svg { width: 14px; height: 14px; display: block; }
+.tb-lane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-lane-count {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.tb-lane-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 7px 7px;
+}
+.tb-lane.collapsed .tb-lane-body { display: none; }
+.tb-proj-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 4px 1px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.tb-proj-head svg { width: 12px; height: 12px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.tb-proj-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-card-wrap {
+  border-radius: 12px;
+}
+.tb-card-wrap[data-close] > .tb-card {
+  background: #1d2129;
+  border-radius: 12px;
+}
+.tb-card-wrap[data-close] > .tb-card.unread {
+  background: #193148;
+}
+.tb-card-wrap .row-swipe-action {
+  inset: 0 0 0 auto;
+  width: calc(var(--close-width) - 8px);
+  border-radius: 12px;
+}
+.tb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: #1d2129;
+  border: 0.5px solid rgba(255, 255, 255, 0.075);
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.tb-card.unread {
+  background: #193148;
+  border-color: rgba(123, 184, 255, 0.22);
+}
+.tb-card:active { filter: brightness(1.08); }
+.tb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+}
+.tb-avatar {
+  position: relative;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: #282c34;
+}
+.tb-avatar.claude { background: #c96442; }
+.tb-avatar.codex { background: #090a0d; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.2); }
+.tb-avatar.agy { background: #14171f; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.14); }
+.tb-avatar img { width: 12px; height: 12px; object-fit: contain; display: block; }
+.tb-avatar.claude img, .tb-avatar.codex img { filter: brightness(0) invert(1); }
+.tb-key {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-decoration: none;
+  letter-spacing: 0.01em;
+  flex: none;
+}
+.tb-key:active { color: var(--text); text-decoration: underline; }
+.tb-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  flex: none;
+}
+.tb-spin {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--text-2);
+  animation: spin 0.75s linear infinite;
+  flex: none;
+}
+.tb-spacer { flex: 1; min-width: 4px; }
+.tb-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7bb8ff;
+  flex: none;
+}
+.tb-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  color: #f0f0f3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.tb-card.unread .tb-title { font-weight: 700; color: #ffffff; }
+.tb-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tb-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.tb-meta-row svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.75;
+}
+.tb-meta-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tb-queued-pill {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(10, 132, 255, 0.2);
+  color: #7bb8ff;
+}
+.tb-subagents {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0 0 4px;
+}
+.tb-sub {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 2px 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 11.5px/1.25 -apple-system, sans-serif;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+.tb-sub-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.tb-sub.active .tb-sub-title { color: var(--text); }
+.tb-footer {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.tb-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.tb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+  flex: none;
+}
+.tb-link:active { text-decoration: underline; }
+.tb-link svg, .tb-foot-row svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tb-pr-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tb-check-bad { color: var(--bad); font-weight: 500; flex: none; }
+.tb-check-pending { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); flex: none; }
+.tb-deploy-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 500; }
+.tb-deploy-bad { display: inline-flex; align-items: center; gap: 4px; color: var(--bad); font-weight: 500; }
+.tb-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.tb-diff-add { color: var(--ok); }
+.tb-diff-del { color: var(--bad); }
+.tb-reviewers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .empty-msg { padding: 36px 20px; text-align: center; color: var(--text-3); font-size: 14px; }
 
@@ -1648,6 +1973,9 @@ html.kb-open .composer {
   <header class="navbar" id="main-header">
     <div class="nav-title" id="nav-title">Agent Hub</div>
     <div class="nav-actions">
+      <button class="nav-btn" id="project-group-btn" onclick="toggleProjectGrouping()" aria-label="Group by project" title="Group by project">
+        <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      </button>
       <button class="nav-btn" id="push-btn" onclick="togglePush()" aria-label="Notifications">
         <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
         <i class="badge-dot"></i>
@@ -2254,6 +2582,7 @@ window.setTab = (name) => {
   for (const el of document.querySelectorAll('.tab-item')) {
     el.classList.toggle('active', el.dataset.tab === name);
   }
+  syncProjectGroupBtn();
   if (name === 'usage') fetchUsage(false);
 };
 
@@ -2315,8 +2644,236 @@ function renderThreadGroup(s, idx) {
   return out;
 }
 
+let groupByProject = localStorage.getItem('ah_group_by_project') === '1';
+let collapsedLanes = new Set();
+try {
+  const savedLanes = JSON.parse(localStorage.getItem('ah_collapsed_lanes') || '[]');
+  if (Array.isArray(savedLanes)) collapsedLanes = new Set(savedLanes);
+} catch {}
+
+function syncProjectGroupBtn() {
+  const btn = document.getElementById('project-group-btn');
+  if (!btn) return;
+  btn.classList.toggle('active', groupByProject);
+  btn.hidden = tab !== 'threads';
+}
+
+window.toggleProjectGrouping = () => {
+  groupByProject = !groupByProject;
+  try { localStorage.setItem('ah_group_by_project', groupByProject ? '1' : '0'); } catch {}
+  syncProjectGroupBtn();
+  renderThreads();
+};
+
+function toggleLaneCollapse(laneKey) {
+  if (collapsedLanes.has(laneKey)) collapsedLanes.delete(laneKey);
+  else collapsedLanes.add(laneKey);
+  try { localStorage.setItem('ah_collapsed_lanes', JSON.stringify([...collapsedLanes])); } catch {}
+  renderThreads();
+}
+
+function laneKindForThread(s) {
+  if (s.issue && s.issue.status && s.issue.status.name) {
+    const st = s.issue.status;
+    return {
+      key: 'status:' + (st.type || '') + ':' + st.name,
+      kind: 'status',
+      type: st.type || '',
+      title: st.name,
+      color: st.color || '#8e9299',
+      position: Number(st.position) || 0,
+    };
+  }
+  if (s.issueKey) {
+    return { key: 'unknownStatus', kind: 'unknown', type: '', title: 'Unknown status', color: '#8e9299', position: 0 };
+  }
+  return { key: 'otherTabs', kind: 'other', type: '', title: 'Other threads', color: '#8e9299', position: 0 };
+}
+
+function laneOrder(lane) {
+  if (lane.kind === 'other') return -1;
+  if (lane.kind === 'unknown') return 7;
+  if (lane.type === 'triage') return 0;
+  if (lane.type === 'backlog') return 1;
+  if (lane.type === 'unstarted') return 2;
+  if (lane.type === 'started') return 3;
+  if (lane.type === 'completed') return 4;
+  if (lane.type === 'canceled' || lane.type === 'duplicate') return 5;
+  return 6;
+}
+
+function linearStatusIconHtml(lane) {
+  const color = esc(lane.color || '#8e9299');
+  if (lane.kind === 'other') {
+    return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 5 7 8.5 3 12"/><line x1="8.5" y1="12" x2="13" y2="12"/></svg></span>';
+  }
+  if (lane.kind === 'unknown') {
+    return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M6.4 6.2a1.7 1.7 0 1 1 2.5 1.5c-.6.3-.9.7-.9 1.3" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.6" fill="currentColor" stroke="none"/></svg></span>';
+  }
+  if (lane.type === 'backlog') {
+    return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-dasharray="1.8 2.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/></svg></span>';
+  }
+  if (lane.type === 'started') {
+    const pct = Math.max(0.25, Math.min(0.85, lane.progress || 0.5));
+    const rad = (-90 + 360 * pct) * Math.PI / 180;
+    const x = (8 + 3.8 * Math.cos(rad)).toFixed(2);
+    const y = (8 + 3.8 * Math.sin(rad)).toFixed(2);
+    const large = pct > 0.5 ? 1 : 0;
+    return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 8 L8 4.2 A3.8 3.8 0 ' + large + ' 1 ' + x + ' ' + y + ' Z" fill="currentColor"/></svg></span>';
+  }
+  if (lane.type === 'completed') {
+    return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="currentColor"/><path d="M5.2 8.2 7.1 10.1 10.9 6.1" fill="none" stroke="#14171d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+  }
+  if (lane.type === 'canceled' || lane.type === 'duplicate') {
+    return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="currentColor"/><path d="M5.7 5.7 10.3 10.3M10.3 5.7 5.7 10.3" fill="none" stroke="#14171d" stroke-width="1.8" stroke-linecap="round"/></svg></span>';
+  }
+  return '<span class="tb-status-icon" style="color:' + color + '"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.6"/></svg></span>';
+}
+
+function stripIssuePrefix(title, issueKey) {
+  const raw = String(title || '').trim();
+  if (!issueKey) return raw;
+  const upper = raw.toUpperCase();
+  if (!upper.startsWith(issueKey.toUpperCase())) return raw;
+  const rest = raw.slice(issueKey.length).replace(/^[\\s\\-–—:·]+/, '').trim();
+  return rest || raw;
+}
+
+function providerCaption(provider) {
+  if (provider === 'claude') return 'Claude';
+  if (provider === 'codex') return 'Codex';
+  if (provider === 'agy') return 'Antigravity';
+  return 'Terminal';
+}
+
+function renderActiveCard(s, idx) {
+  const unread = isThreadUnread(s);
+  const kids = (s.children || []).map((item, index) => ({ item, index })).filter(({ item }) => item.kind !== 'task');
+  const canClose = ['claude', 'codex', 'agy'].includes(s.provider) && Boolean(s.tmuxName);
+  const revealed = canClose && s.tmuxName === revealedClose;
+  const closing = canClose && s.tmuxName === closingRow;
+  const swipeAttributes = canClose ? ' data-close="' + esc(s.tmuxName) + '"' : '';
+  const closeAction = canClose ? '<button type="button" class="row-swipe-action" data-close-idx="' + idx + '"' +
+    (revealed ? '' : ' inert') + (closing ? ' disabled' : '') + '>' +
+    (closing ? 'Closing …' : 'Close session') + '</button>' : '';
+
+  const avatarImg = LOGOS[s.provider] ? '<img src="' + LOGOS[s.provider] + '" alt="">' : '';
+  const avatarHtml = '<span class="tb-avatar ' + esc(s.provider || '') + '">' + avatarImg + '</span>';
+
+  let keyHtml = '';
+  if (s.issueKey) {
+    const issueUrl = (s.issue && s.issue.url) ? s.issue.url : ('https://linear.app/issue/' + encodeURIComponent(s.issueKey));
+    keyHtml = '<a class="tb-key" href="' + esc(issueUrl) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(s.issueKey) + '</a>';
+  } else {
+    keyHtml = '<span class="tb-key">' + esc(providerCaption(s.provider)) + '</span>';
+  }
+
+  const workingHtml = s.working
+    ? '<span class="tb-working"><span class="tb-spin" aria-hidden="true"></span><span>Working</span></span>'
+    : '';
+  const unreadDot = unread ? '<span class="tb-unread-dot" aria-label="Unread"></span>' : '';
+
+  const cardTitle = (s.issue && s.issue.title) ? s.issue.title : stripIssuePrefix(s.title, s.issueKey);
+
+  const detailRows = [];
+  const cleanBranch = s.branch && s.branch !== 'main' && s.branch !== 'master' ? s.branch : '';
+  const cleanWorktree = s.worktree && (!s.issueKey || s.worktree.toLowerCase() !== s.issueKey.toLowerCase()) ? s.worktree : '';
+  if (cleanWorktree || cleanBranch) {
+    const gitText = cleanBranch && cleanBranch !== cleanWorktree ? cleanBranch : cleanWorktree;
+    detailRows.push(
+      '<div class="tb-meta-row"><svg viewBox="0 0 16 16"><line x1="4.5" y1="3" x2="4.5" y2="13"/><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M11.5 7c0 2.5-7 1.5-7 4"/></svg>' +
+      '<span class="tb-meta-text">' + esc(gitText) + '</span></div>',
+    );
+  } else if (s.cwd) {
+    detailRows.push('<div class="tb-meta-row"><span class="tb-meta-text">' + esc(s.cwd) + '</span></div>');
+  }
+
+  if (s.modelLabel || s.queuedCount > 0) {
+    const queuedHtml = s.queuedCount > 0 ? '<span class="tb-queued-pill">' + s.queuedCount + ' queued</span>' : '';
+    detailRows.push(
+      '<div class="tb-meta-row">' +
+      (s.modelLabel ? '<span class="tb-meta-text">' + esc(s.modelLabel) + '</span>' : '') +
+      queuedHtml + '</div>',
+    );
+  }
+
+  let subHtml = '';
+  if (kids.length) {
+    subHtml += '<div class="tb-subagents">';
+    for (const { item: k, index } of kids) {
+      const activeSub = k.status === 'active';
+      subHtml += '<button type="button" class="tb-sub' + (activeSub ? ' active' : '') + '" data-idx="' + idx + '" data-child="' + index + '">' +
+        '<i class="dot' + (activeSub ? ' live' : '') + '"></i>' +
+        '<span class="tb-sub-title">' + esc(k.title) + '</span>' +
+        '</button>';
+    }
+    subHtml += '</div>';
+  }
+
+  const diff = s.diff && (s.diff.added > 0 || s.diff.removed > 0) ? s.diff : null;
+  const diffHtml = diff
+    ? '<span class="tb-diff"><span class="tb-diff-add">+' + diff.added + '</span><span class="tb-diff-del">−' + diff.removed + '</span></span>'
+    : '';
+
+  let footerRows = [];
+  if (s.pullRequest) {
+    const pr = s.pullRequest;
+    let checkHtml = '';
+    if (pr.failedLint) checkHtml = '<span class="tb-check-bad">Lint failed</span>';
+    else if (pr.failedChecksCount > 0) checkHtml = '<span class="tb-check-bad">Checks failed</span>';
+    else if (pr.checksPending) checkHtml = '<span class="tb-check-pending"><span class="tb-spin" aria-hidden="true"></span>Checks</span>';
+
+    const prLink = '<a class="tb-link" href="' + esc(pr.url) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' +
+      '<svg viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><line x1="4.5" y1="5" x2="4.5" y2="11"/><path d="M9.5 3.5h1a1 1 0 0 1 1 1V11"/></svg>' +
+      '<span>' + esc(pr.reference) + '</span></a>';
+    footerRows.push(
+      '<div class="tb-foot-row">' + prLink + '<span class="tb-pr-status">' + esc(pr.statusLabel) + '</span><span class="tb-spacer"></span>' + checkHtml + '</div>',
+    );
+    const hasReviewers = Array.isArray(pr.reviewers) && pr.reviewers.length > 0;
+    if (hasReviewers || diffHtml) {
+      const revHtml = hasReviewers
+        ? '<span class="tb-reviewers"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13c.6-2.2 2.2-3.3 4.5-3.3s3.9 1.1 4.5 3.3"/></svg><span>' + esc(pr.reviewers.join(', ')) + '</span></span>'
+        : '';
+      footerRows.push('<div class="tb-foot-row">' + revHtml + '<span class="tb-spacer"></span>' + diffHtml + '</div>');
+    }
+  } else if (diffHtml) {
+    footerRows.push('<div class="tb-foot-row"><span class="tb-spacer"></span>' + diffHtml + '</div>');
+  }
+
+  if (s.deployment) {
+    const dep = s.deployment;
+    let depHtml = '';
+    if (dep.state === 'queued') {
+      depHtml = '<span>Web deploy queued</span>';
+    } else if (dep.state === 'deploying') {
+      depHtml = '<span class="tb-check-pending"><span class="tb-spin" aria-hidden="true"></span>Deploying Web</span>';
+    } else if (dep.state === 'deployed') {
+      const t = dep.atMs ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(dep.atMs)) : '';
+      depHtml = '<span class="tb-deploy-ok"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2 7.2 9.9 10.6 6.3"/></svg>Web deployed</span>' + (t ? '<span class="tb-spacer"></span><span>' + esc(t) + '</span>' : '');
+    } else if (dep.state === 'failed') {
+      depHtml = '<span class="tb-deploy-bad">Web deploy failed</span>';
+    }
+    if (depHtml) {
+      footerRows.push('<div class="tb-foot-row">' + depHtml + '</div>');
+    }
+  }
+
+  const footerHtml = footerRows.length ? '<div class="tb-footer">' + footerRows.join('') + '</div>' : '';
+
+  return '<div class="row-swipe tb-card-wrap"' + swipeAttributes + (revealed ? ' data-revealed' : '') + '>' +
+    closeAction +
+    '<div class="row tb-card' + (unread ? ' unread' : '') + '" role="button" tabindex="0" data-idx="' + idx + '" data-child="-1">' +
+      '<div class="tb-head">' + avatarHtml + keyHtml + workingHtml + '<span class="tb-spacer"></span>' + unreadDot + '</div>' +
+      '<div class="tb-title">' + esc(cardTitle) + '</div>' +
+      (detailRows.length ? '<div class="tb-details">' + detailRows.join('') + '</div>' : '') +
+      subHtml +
+      footerHtml +
+    '</div></div>';
+}
+
 function renderThreads() {
   if (rowSwipe) return;
+  syncProjectGroupBtn();
   const hiddenFilter = document.getElementById('hidden-filter');
   hiddenFilter.hidden = filter !== 'hidden' && !threads.some((thread) => thread.hidden);
   let totalUnread = 0;
@@ -2331,31 +2888,93 @@ function renderThreads() {
   }
 
   const filtered = threads.filter((s) => filter === 'hidden' ? s.hidden : !s.hidden && (filter === 'all' || s.provider === filter));
-  const unreadList = filtered.filter(isThreadUnread);
-  const unreadIds = new Set(unreadList.map((s) => s.id));
-  const activeList = filtered.filter((s) => s.status === 'active' && !unreadIds.has(s.id));
-  const recentList = filtered.filter((s) => s.status !== 'active' && !unreadIds.has(s.id));
+  const activeList = filtered.filter((s) => s.status === 'active');
+  const recentList = filtered.filter((s) => s.status !== 'active');
 
   let html = '';
-  if (unreadList.length) {
-    html += '<div class="sec-label"><span>Unread · ' + unreadList.length + '</span><button type="button" class="sec-action" onclick="markAllRead()">Mark all read</button></div>';
-    for (const s of unreadList) html += renderThreadGroup(s, threads.indexOf(s));
+  if (totalUnread > 0 && filter !== 'hidden') {
+    html += '<div class="tb-topbar"><button type="button" class="sec-action" onclick="markAllRead()">Mark all read (' + totalUnread + ')</button></div>';
   }
+
   if (activeList.length) {
-    html += '<div class="sec-label"><span>Active · ' + activeList.length + '</span></div>';
-    for (const s of activeList) html += renderThreadGroup(s, threads.indexOf(s));
+    const laneMap = new Map();
+    for (const s of activeList) {
+      const meta = laneKindForThread(s);
+      if (!laneMap.has(meta.key)) {
+        laneMap.set(meta.key, { ...meta, items: [] });
+      }
+      laneMap.get(meta.key).items.push(s);
+    }
+    const lanes = [...laneMap.values()].sort((a, b) => {
+      const oa = laneOrder(a);
+      const ob = laneOrder(b);
+      if (oa !== ob) return oa - ob;
+      if (a.position !== b.position) return a.position - b.position;
+      return a.title.localeCompare(b.title);
+    });
+    const startedLanes = lanes.filter((l) => l.type === 'started');
+    for (let si = 0; si < startedLanes.length; si += 1) {
+      startedLanes[si].progress = 0.25 + 0.5 * (si / Math.max(1, startedLanes.length - 1));
+    }
+
+    html += '<div class="tb-lanes">';
+    for (const lane of lanes) {
+      const isCollapsed = collapsedLanes.has(lane.key);
+      const otherCls = lane.kind === 'other' ? ' other' : '';
+      const colCls = isCollapsed ? ' collapsed' : '';
+      html += '<section class="tb-lane' + otherCls + colCls + '">' +
+        '<button type="button" class="tb-lane-head" data-lane-toggle="' + esc(lane.key) + '">' +
+          '<svg class="tb-lane-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
+          linearStatusIconHtml(lane) +
+          '<span class="tb-lane-title">' + esc(lane.title) + '</span>' +
+          '<span class="tb-lane-count">' + lane.items.length + '</span>' +
+        '</button><div class="tb-lane-body">';
+
+      if (groupByProject && lane.kind !== 'other') {
+        const projMap = new Map();
+        for (const s of lane.items) {
+          const proj = s.issue?.project || null;
+          const pk = proj?.id || '';
+          if (!projMap.has(pk)) {
+            projMap.set(pk, { id: pk, title: proj?.name || 'No project', color: proj?.color || '', items: [] });
+          }
+          projMap.get(pk).items.push(s);
+        }
+        const sections = [...projMap.values()].sort((a, b) => {
+          if (!a.id && b.id) return 1;
+          if (a.id && !b.id) return -1;
+          return a.title.localeCompare(b.title);
+        });
+        for (const sec of sections) {
+          const folderColor = sec.color ? ' style="color:' + esc(sec.color) + '"' : '';
+          html += '<div class="tb-proj-head"><svg viewBox="0 0 24 24"' + folderColor + '><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>' + esc(sec.title) + '</span></div>';
+          for (const s of sec.items) html += renderActiveCard(s, threads.indexOf(s));
+        }
+      } else {
+        for (const s of lane.items) html += renderActiveCard(s, threads.indexOf(s));
+      }
+      html += '</div></section>';
+    }
+    html += '</div>';
   }
+
   if (recentList.length) {
     html += '<div class="sec-label"><span>Recent</span></div>';
     for (const s of recentList) html += renderThreadGroup(s, threads.indexOf(s));
   }
-  if (!unreadList.length && !activeList.length && !recentList.length) {
+  if (!activeList.length && !recentList.length) {
     html = '<div class="empty-msg">No threads yet.</div>';
   }
   threadsBody.innerHTML = html;
 }
 
 threadsBody.addEventListener('click', (e) => {
+  if (e.target.closest('a')) return;
+  const laneBtn = e.target.closest('button[data-lane-toggle]');
+  if (laneBtn) {
+    toggleLaneCollapse(laneBtn.dataset.laneToggle);
+    return;
+  }
   const closeAction = e.target.closest('button[data-close-idx]');
   if (closeAction) {
     const wrapper = closeAction.closest('.row-swipe[data-revealed]');
@@ -2363,7 +2982,7 @@ threadsBody.addEventListener('click', (e) => {
     if (wrapper && item?.tmuxName === wrapper.dataset.close) void manageThread('close', item);
     return;
   }
-  const btn = e.target.closest('button[data-idx]');
+  const btn = e.target.closest('[data-idx]');
   if (!btn) return;
   if (suppressedRow === btn) { suppressedRow = null; return; }
   if (btn.parentElement.hasAttribute('data-revealed')) {
