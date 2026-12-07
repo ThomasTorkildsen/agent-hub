@@ -385,12 +385,15 @@ export function extractQueuedFromPane(provider, name) {
 }
 
 const STREAM_CHROME_RE =
-  /^(?:[·✢✳✶✻✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+|※\s+|⎿\s+Tip:|Kopier(?:\s+utkast\s+\[-\])?$|Press\s+up\s+to\s+edit|esc\s+to\s+cancel|ctrl\+o\s+to\s+expand)/i;
+  /^(?:[·✢✳✶✻✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+|\+\s+[A-Z][^\n]+(?:…|\.\.\.)|※\s+|[⎿└]\s+Tip:|Kopier(?:\s+utkast\s+\[-\])?$|Press\s+up\s+to\s+edit|esc\s+to\s+cancel|ctrl\+o\s+to\s+expand|\(ctrl\+b\b)/i;
 const CLAUDE_TOOL_HEAD_RE =
   /^(?:(?:Read|Edit|Write|Bash|Glob|Grep|Agent|Task|WebFetch|WebSearch|Update|Search|List|Explore)\s*\(|(?:Calling|Called|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Exploring|Explored|Fetching|Fetched|Compacted)\b)/;
 const CLAUDE_ACTIVITY_LINE_RE =
   /^(?:Calling|Called|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Exploring|Explored|Fetching|Fetched|Updating|Updated|Listing|Listed)\s+.+/;
+const CLAUDE_DONE_STATUS_RE =
+  /(?:\bdone\s+\d|\b(?:Baked|Brewed|Churned|Cogitated|Cooked|Crafted|Crunched|Saut[eé]ed|Simmered|Stewed|Worked|Thought)\s+for\s+\d)/i;
 const CODEX_STATUS_HEAD_RE = /^(?:Queued follow-up|Messages to be submitted|Working\b|Ran\b|Explored\b|Edited\b|Thinking\b)/i;
+const CODEX_ACTIVITY_HEAD_RE = /^(?:Ran\b|Explored\b|Edited\b|Calling\b|Called\b|Searched\b|Read\b)/i;
 
 function isClaudeToolSummaryLine(line) {
   const trimmed = String(line || "").trim();
@@ -402,6 +405,86 @@ function isClaudeToolSummaryLine(line) {
     );
   }
   return false;
+}
+
+function splitStatusParts(rawText) {
+  const cleaned = String(rawText || "")
+    .replace(/\s*\(\s*ctrl\+b[^)]*\)/gi, "")
+    .replace(/\.{3}/g, "…")
+    .trim();
+  const parenMatch = cleaned.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+  if (!parenMatch) {
+    const trailingTime = cleaned.match(/^(.+?)\s+(\d+m\s*\d+s|\d+(?:\.\d+)?s)$/);
+    if (trailingTime) {
+      return { verb: trailingTime[1].trim().slice(0, 80), meta: trailingTime[2].trim() };
+    }
+    return { verb: cleaned.slice(0, 80), meta: "" };
+  }
+  const verb = parenMatch[1].trim().slice(0, 80);
+  const metaParts = parenMatch[2]
+    .split(/\s*[·•]\s*/)
+    .map((p) => p.trim())
+    .filter((p) => p && !/^(?:esc\s+to\s+(?:interrupt|cancel)|ctrl\+c|shift\+tab)/i.test(p));
+  return { verb, meta: metaParts.join(" · ").slice(0, 96) };
+}
+
+function extractLiveStatusFromLines(provider, rawLines) {
+  let end = rawLines.length;
+  while (end > 0 && !rawLines[end - 1].trim()) end -= 1;
+  if (end === 0) return null;
+
+  let promptIdx = -1;
+  const promptSearchFrom = Math.max(0, end - 18);
+  for (let i = end - 1; i >= promptSearchFrom; i -= 1) {
+    if (/^\s*[❯>›](?:\s|$)/.test(rawLines[i])) {
+      promptIdx = i;
+      break;
+    }
+  }
+  const bottom = promptIdx > 0 ? promptIdx : end;
+  const top = Math.max(0, bottom - 12);
+
+  if (provider === "claude") {
+    for (let i = bottom - 1; i >= top; i -= 1) {
+      const trimmed = rawLines[i].trim();
+      if (!trimmed || /^[─━]{16,}$/.test(trimmed)) continue;
+      const m = trimmed.match(/^[+·✢✳✶✻✽*⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+(.+)$/);
+      if (!m) continue;
+      const body = m[1].trim();
+      if (CLAUDE_DONE_STATUS_RE.test(body)) return null;
+      if (/(?:…|\.\.\.|\([^)]*(?:\d+[ms]|tokens?|thinking|effort))/i.test(body)) {
+        const parts = splitStatusParts(body);
+        if (parts.verb) return parts;
+      }
+    }
+    return null;
+  }
+
+  if (provider === "agy") {
+    for (let i = bottom - 1; i >= top; i -= 1) {
+      const trimmed = rawLines[i].trim();
+      if (!trimmed || /^[─━]{16,}$/.test(trimmed)) continue;
+      const m = trimmed.match(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+(.+)$/);
+      if (!m) continue;
+      const parts = splitStatusParts(m[1]);
+      if (parts.verb) return parts;
+    }
+    return null;
+  }
+
+  if (provider === "codex") {
+    for (let i = bottom - 1; i >= top; i -= 1) {
+      const trimmed = rawLines[i].trim();
+      if (!trimmed || /^[─━]{16,}$/.test(trimmed)) continue;
+      const m = trimmed.match(/^[•◦⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+((?:Working|Thinking|Running|Searching|Editing|Planning|Waiting)\b.*)$/i);
+      if (!m) continue;
+      const parts = splitStatusParts(m[1]);
+      if (parts.verb) return parts;
+    }
+    return null;
+  }
+
+  return null;
 }
 
 function trimPaneBottomChrome(lines) {
@@ -459,63 +542,91 @@ function sliceCurrentTurn(provider, bodyLines) {
   return bodyLines.slice(start);
 }
 
-export function extractLiveActivityFromPane(provider, name) {
-  if (!name || !["claude", "codex", "agy"].includes(provider)) return "";
-  try {
-    validateSessionName(name);
-    const rawLines = capturePlainPane(name, 45).split("\n").map((l) => l.replace(/\s+$/, ""));
-    const bodyLines = trimPaneBottomChrome(rawLines);
-    if (!bodyLines.length) return "";
-    const turnLines = sliceCurrentTurn(provider, bodyLines);
-    if (!turnLines.length) return "";
+function extractActivityFromTurnLines(provider, turnLines) {
+  if (!turnLines.length) return "";
 
-    if (provider === "claude") {
-      for (let i = turnLines.length - 1; i >= Math.max(0, turnLines.length - 8); i -= 1) {
-        const line = turnLines[i];
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        if (/^·\s+/.test(trimmed)) continue;
-        if (isClaudeToolSummaryLine(line) && !/^\s*⎿/.test(line)) {
-          return trimmed.slice(0, 120);
-        }
-        const m = line.match(/^⏺\s+(.+)$/);
-        if (m) {
-          const nextLine = turnLines[i + 1] || "";
-          if (CLAUDE_TOOL_HEAD_RE.test(m[1].trim()) || /^\s*⎿/.test(nextLine)) {
-            return m[1].trim().slice(0, 120);
-          }
-          return "";
-        }
+  if (provider === "claude") {
+    const minIdx = Math.max(0, turnLines.length - 24);
+    for (let i = turnLines.length - 1; i >= minIdx; i -= 1) {
+      const line = turnLines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^·\s+/.test(trimmed) || /^\s*⎿/.test(line) || /^\(ctrl\+b\b/i.test(trimmed)) continue;
+      if (isClaudeToolSummaryLine(line)) {
+        return trimmed.replace(/\.{3}/g, "…").slice(0, 120);
       }
-      return "";
-    }
-
-    if (provider === "agy") {
-      for (let i = turnLines.length - 1; i >= Math.max(0, turnLines.length - 8); i -= 1) {
-        const trimmed = turnLines[i].trim();
-        if (!trimmed) continue;
-        const m = trimmed.match(/^[○●]\s+(.+)$/);
-        if (m) return m[1].replace(/\s*\(ctrl\+o[^)]*\)\s*$/i, "").trim().slice(0, 120);
-        if (turnLines[i].startsWith("  ")) return "";
-      }
-      return "";
-    }
-
-    if (provider === "codex") {
-      for (let i = turnLines.length - 1; i >= Math.max(0, turnLines.length - 8); i -= 1) {
-        const trimmed = turnLines[i].trim();
-        const m = trimmed.match(/^•\s+(.+)$/);
-        if (m && CODEX_STATUS_HEAD_RE.test(m[1].trim())) {
-          return m[1].trim().slice(0, 120);
+      const m = line.match(/^[⏺●○]\s+(.+)$/);
+      if (m) {
+        const text = m[1].trim();
+        const nextLine = turnLines[i + 1] || "";
+        const looksLikeTool =
+          CLAUDE_TOOL_HEAD_RE.test(text) ||
+          /^\s*⎿/.test(nextLine) ||
+          /(?:…|\.\.\.|·\s*\d+[ms])$/.test(text);
+        if (looksLikeTool) {
+          return text.replace(/\.{3}/g, "…").slice(0, 120);
         }
+        return "";
       }
-      return "";
     }
-
-    return "";
-  } catch {
     return "";
   }
+
+  if (provider === "agy") {
+    const minIdx = Math.max(0, turnLines.length - 14);
+    for (let i = turnLines.length - 1; i >= minIdx; i -= 1) {
+      const line = turnLines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const m = trimmed.match(/^[○●]\s+(.+)$/);
+      if (m) {
+        let cleaned = m[1].replace(/\s*\(ctrl\+o[^)]*\)\s*$/i, "").replace(/\.{3}/g, "…").trim();
+        if (/^Thought\s+for\s+\d/i.test(cleaned)) continue;
+        if (cleaned.length > 96) {
+          const hasOpenParen = cleaned.includes("(") && !cleaned.slice(0, 96).includes(")");
+          cleaned = `${cleaned.slice(0, 94).trimEnd()}…${hasOpenParen ? ")" : ""}`;
+        }
+        return cleaned;
+      }
+      if (line.startsWith("  ")) return "";
+    }
+    return "";
+  }
+
+  if (provider === "codex") {
+    const minIdx = Math.max(0, turnLines.length - 14);
+    for (let i = turnLines.length - 1; i >= minIdx; i -= 1) {
+      const trimmed = turnLines[i].trim();
+      const m = trimmed.match(/^•\s+(.+)$/);
+      if (m && CODEX_ACTIVITY_HEAD_RE.test(m[1].trim())) {
+        return m[1].trim().replace(/\.{3}/g, "…").slice(0, 120);
+      }
+    }
+    return "";
+  }
+
+  return "";
+}
+
+export function extractLiveStateFromPane(provider, name) {
+  if (!name || !["claude", "codex", "agy"].includes(provider)) {
+    return { activity: "", status: null };
+  }
+  try {
+    validateSessionName(name);
+    const rawLines = capturePlainPane(name, 55).split("\n").map((l) => l.replace(/\s+$/, ""));
+    const status = extractLiveStatusFromLines(provider, rawLines);
+    const bodyLines = trimPaneBottomChrome(rawLines);
+    const turnLines = bodyLines.length ? sliceCurrentTurn(provider, bodyLines) : [];
+    const activity = extractActivityFromTurnLines(provider, turnLines);
+    return { activity, status };
+  } catch {
+    return { activity: "", status: null };
+  }
+}
+
+export function extractLiveActivityFromPane(provider, name) {
+  return extractLiveStateFromPane(provider, name).activity;
 }
 
 export function extractStreamingFromPane(provider, name) {

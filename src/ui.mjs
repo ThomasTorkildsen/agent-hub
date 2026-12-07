@@ -858,94 +858,81 @@ html.kb-open #screen-thread {
   gap: 8px;
 }
 .prompt-foot .s-btn { padding: 8px 13px; font-size: 13px; }
-.live-work {
+.cli-turn {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 0.5px solid var(--sep-strong);
+  padding: 2px 0;
   flex: 0 0 auto;
 }
-.live-work-head {
+.cli-step {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  min-height: 20px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-2);
 }
-.live-work-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
+.cli-step.active {
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.live-work-elapsed {
+.cli-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  margin-top: 6px;
   flex: none;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-3);
 }
-.live-work-note {
-  font-size: 13px;
-  line-height: 1.38;
-  color: var(--text-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.cli-step.active .cli-dot {
+  background: var(--text-2);
+  animation: pulse 1.6s ease-in-out infinite;
 }
-.live-work-toggle {
-  appearance: none;
-  border: 0;
-  border-top: 0.5px solid var(--sep);
-  background: transparent;
-  width: 100%;
-  padding: 7px 0 1px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-2);
-  cursor: pointer;
-  text-align: left;
-  min-height: 30px;
-}
-.live-work-toggle:active { opacity: 0.7; }
-.live-work-latest {
-  flex: 1;
+.cli-step-text {
   min-width: 0;
-  font: 12px/1.3 var(--mono);
-  color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
-.live-work-count {
-  flex: none;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
+.cli-step-detail {
   color: var(--text-3);
+  font-size: 12.5px;
 }
-.live-work-toggle .chev { transition: transform 150ms ease; }
-.live-work.open .live-work-toggle .chev { transform: rotate(90deg); }
-.live-work-steps {
-  display: none;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 170px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 6px 0 2px 10px;
-  border-left: 1px solid var(--sep-strong);
-  font: 11.5px/1.4 var(--mono);
-  color: var(--text-2);
+.cli-status {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 2px 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  flex: 0 0 auto;
 }
-.live-work.open .live-work-steps { display: flex; }
-.live-work-steps .tool-step:last-child { color: var(--text); }
+.cli-glyph {
+  flex: none;
+  font-size: 13px;
+  line-height: 1;
+  color: #e07a5f;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.cli-status[data-provider="codex"] .cli-glyph,
+.cli-status[data-provider="codex"] .cli-status-verb { color: #64d2ff; }
+.cli-status[data-provider="agy"] .cli-glyph,
+.cli-status[data-provider="agy"] .cli-status-verb { color: #5e9eff; }
+.cli-status-text {
+  min-width: 0;
+  word-break: break-word;
+}
+.cli-status-verb {
+  color: #e07a5f;
+  font-weight: 500;
+}
+.cli-status-meta {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  margin-left: 5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cli-step.active .cli-dot, .cli-glyph { animation: none; }
+}
 .msg.user .msg-bubble code {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
@@ -990,44 +977,67 @@ html.kb-open #screen-thread {
   color: inherit;
 }
 .tool-fold {
-  margin-top: 6px;
+  margin-top: 4px;
   max-width: 100%;
+}
+.msg:not(:has(.msg-bubble)) .tool-fold {
+  margin-top: 0;
 }
 .tool-fold > summary {
   list-style: none;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   max-width: 100%;
   padding: 2px 0;
-  font-size: 12.5px;
-  color: var(--text-3);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-2);
 }
 .tool-fold > summary::-webkit-details-marker { display: none; }
+.tool-fold > summary .cli-dot { margin-top: 0; }
+.tool-fold > summary .chev { width: 12px; height: 12px; transition: transform 150ms ease; opacity: 0.5; }
+.tool-fold[open] > summary .chev { transform: rotate(90deg); }
+.tool-fold.cli-step-fold { margin-top: 0; }
+.tool-fold.cli-step-fold.active > summary { color: var(--text); }
+.tool-fold.cli-step-fold.active > summary .cli-dot {
+  background: var(--text-2);
+  animation: pulse 1.6s ease-in-out infinite;
+}
 .tool-latest {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-2);
+  color: inherit;
 }
 .tool-count {
   flex: none;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text-3);
 }
 .tool-items {
-  margin-top: 6px;
-  padding: 2px 0 2px 10px;
+  margin: 5px 0 2px 2px;
+  padding: 2px 0 2px 12px;
   border-left: 1px solid var(--sep-strong);
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font: 11.5px/1.45 var(--mono);
-  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-2);
 }
 .tool-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
   word-break: break-word;
+}
+.tool-step .cli-dot {
+  width: 4px;
+  height: 4px;
+  margin-top: 7px;
 }
 .step-note {
   font: 13px/1.42 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -2947,32 +2957,144 @@ async function pollThreadChat() {
       promptEl.placeholder = isBusy ? 'Queue follow-up' : 'Message';
     }
 
-function messageSteps(m) {
-  if (Array.isArray(m?.steps) && m.steps.length) return m.steps;
-  if (Array.isArray(m?.tools) && m.tools.length) return m.tools.map((text) => ({ kind: 'tool', text }));
-  return [];
+function formatToolTextHtml(text) {
+  const s = String(text || '').trim();
+  const paren = s.match(/^([^(]+?)\\s+(\\([^)]+\\))$/);
+  if (paren) {
+    return esc(paren[1]) + ' <span class="cli-step-detail">' + esc(paren[2]) + '</span>';
+  }
+  const colon = s.match(/^(Ran|Running:|Searching:|Subagent:)\\s+(.+)$/);
+  if (colon) {
+    return esc(colon[1]) + ' <span class="cli-step-detail">' + esc(colon[2]) + '</span>';
+  }
+  return esc(s);
 }
 
-function formatStepSummary(steps) {
-  const toolCount = steps.filter((s) => s.kind === 'tool').length;
-  const noteCount = steps.filter((s) => s.kind === 'note').length;
-  const parts = [];
-  if (toolCount > 0) parts.push(toolCount === 1 ? '1 step' : toolCount + ' steps');
-  if (noteCount > 0) parts.push(noteCount === 1 ? '1 update' : noteCount + ' updates');
-  return parts.join(' · ');
+function classifyToolCall(raw) {
+  const s = String(raw || '').trim();
+  let m = s.match(/^(?:Read|Reading)\\s+(.+)$/);
+  if (m) return { kind: 'read', target: m[1].trim(), raw: s };
+  m = s.match(/^(?:Edited|Editing)\\s+(.+)$/);
+  if (m) return { kind: 'edit', target: m[1].trim(), raw: s };
+  m = s.match(/^(?:Wrote|Writing)\\s+(.+)$/);
+  if (m) return { kind: 'write', target: m[1].trim(), raw: s };
+  m = s.match(/^Called\\s+([a-zA-Z0-9._-]+)(?:\\s+\\((.+)\\))?$/);
+  if (m) return { kind: 'mcp', server: m[1], target: m[2] || '', raw: s };
+  m = s.match(/^(?:Searched|Found files)\\b/);
+  if (m) return { kind: 'search', target: '', raw: s };
+  m = s.match(/^(?:Ran|Running:)\\s+(.+)$/);
+  if (m) return { kind: 'run', target: m[1].trim(), raw: s };
+  return { kind: 'other', target: '', raw: s };
 }
 
-function renderStepsHtml(steps) {
-  return steps.map((step) => {
-    if (step.kind === 'note') return '<div class="step-note">' + renderInlineMd(step.text) + '</div>';
-    return '<div class="tool-step">' + esc(step.text) + '</div>';
-  }).join('');
+function formatUniquePreview(targets) {
+  const uniq = [];
+  for (const t of targets) {
+    if (t && !uniq.includes(t)) uniq.push(t);
+  }
+  if (!uniq.length) return '';
+  if (uniq.length <= 2) return '(' + uniq.join(', ') + ')';
+  return '(' + uniq.slice(0, 2).join(', ') + ', +' + (uniq.length - 2) + ')';
+}
+
+function groupToolCalls(tools) {
+  const groups = [];
+  for (const raw of tools) {
+    const info = classifyToolCall(raw);
+    const prev = groups.length ? groups[groups.length - 1] : null;
+    const sameGroup =
+      prev &&
+      prev.kind === info.kind &&
+      info.kind !== 'other' &&
+      (info.kind !== 'mcp' || prev.server === info.server);
+    if (sameGroup) {
+      prev.items.push(info.raw);
+      if (info.target) prev.targets.push(info.target);
+    } else {
+      groups.push({
+        kind: info.kind,
+        server: info.server || '',
+        items: [info.raw],
+        targets: info.target ? [info.target] : [],
+      });
+    }
+  }
+  return groups.map((g) => {
+    const n = g.items.length;
+    if (n === 1) {
+      return { ...g, label: g.items[0], shortLabel: g.items[0] };
+    }
+    if (g.kind === 'read') {
+      const preview = formatUniquePreview(g.targets);
+      const shortLabel = 'Explored ' + n + ' files';
+      return { ...g, shortLabel, label: preview ? shortLabel + ' ' + preview : shortLabel };
+    }
+    if (g.kind === 'edit') {
+      const uniqCount = new Set(g.targets).size || n;
+      const preview = formatUniquePreview(g.targets);
+      const shortLabel = 'Edited ' + uniqCount + (uniqCount === 1 ? ' file' : ' files');
+      return { ...g, shortLabel, label: preview ? shortLabel + ' ' + preview : shortLabel };
+    }
+    if (g.kind === 'write') {
+      const uniqCount = new Set(g.targets).size || n;
+      const preview = formatUniquePreview(g.targets);
+      const shortLabel = 'Wrote ' + uniqCount + (uniqCount === 1 ? ' file' : ' files');
+      return { ...g, shortLabel, label: preview ? shortLabel + ' ' + preview : shortLabel };
+    }
+    if (g.kind === 'mcp') {
+      const shortLabel = 'Called ' + g.server + ' (' + n + ')';
+      return { ...g, shortLabel, label: shortLabel };
+    }
+    if (g.kind === 'search') {
+      const shortLabel = 'Searched ' + n + ' times';
+      return { ...g, shortLabel, label: shortLabel };
+    }
+    if (g.kind === 'run') {
+      const shortLabel = 'Ran ' + n + ' commands';
+      return { ...g, shortLabel, label: shortLabel };
+    }
+    return { ...g, label: g.items[n - 1], shortLabel: g.items[n - 1] };
+  });
+}
+
+function summarizeToolGroups(groups) {
+  if (!groups.length) return 'Tool call';
+  if (groups.length === 1) return groups[0].label;
+  const shown = groups.slice(0, 3).map((g) => g.shortLabel);
+  if (groups.length > 3) shown.push('+' + (groups.length - 3) + ' more');
+  return shown.join(' · ');
+}
+
+function activitiesOverlap(paneAct, lastTool) {
+  const a = String(paneAct || '').toLowerCase().replace(/[^a-z0-9._/\\s-]/g, ' ').replace(/\\s+/g, ' ').trim();
+  const b = String(lastTool || '').toLowerCase().replace(/[^a-z0-9._/\\s-]/g, ' ').replace(/\\s+/g, ' ').trim();
+  if (!a || !b) return false;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+  if (a.length >= 12 && b.includes(a.slice(0, 12))) return true;
+  if (b.length >= 12 && a.includes(b.slice(0, 12))) return true;
+  const mcpA = a.match(/^(?:calling|called)\\s+([a-z0-9._-]+)/);
+  const mcpB = b.match(/^(?:calling|called)\\s+([a-z0-9._-]+)/);
+  if (mcpA && mcpB && mcpA[1] === mcpB[1]) return true;
+  const fileA = a.match(/[a-z0-9._-]+\\.[a-z0-9]{1,6}/);
+  const fileB = b.match(/[a-z0-9._-]+\\.[a-z0-9]{1,6}/);
+  if (fileA && fileB && fileA[0] === fileB[0]) return true;
+  return false;
+}
+
+function renderToolStepsList(items) {
+  return items
+    .map((t) => '<div class="tool-step"><i class="cli-dot" aria-hidden="true"></i><span class="cli-step-text">' + formatToolTextHtml(t) + '</span></div>')
+    .join('');
+}
+
+function formatElapsedText(startMs) {
+  const s = startMs ? Math.max(0, Math.floor((Date.now() - startMs) / 1000)) : 0;
+  if (s >= 60) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+  return s + 's';
 }
 
     const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
     const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
-    const lastToolsCount = lastMsg && Array.isArray(lastMsg.tools) ? lastMsg.tools.length : 0;
-    const lastTextLen = lastMsg && lastMsg.text ? lastMsg.text.length : 0;
     const streamingText = String(data.streamingText || '');
     const promptObj = data.interactivePrompt || null;
     const promptSig = promptObj
@@ -2983,16 +3105,44 @@ function renderStepsHtml(steps) {
       liveWorkOpen = false;
       lastLiveToolLabel = '';
     }
-    const candidateTool = String(data.currentTool || data.currentActivity || data.liveActivity || '').trim();
-    if (candidateTool) lastLiveToolLabel = candidateTool;
-    const liveToolLabel = isBusy ? lastLiveToolLabel : '';
+    const paneActivity = isBusy ? String(data.liveActivity || '').trim() : '';
+    const liveStatus = isBusy && data.liveStatus && data.liveStatus.verb ? data.liveStatus : null;
+    const liveStatusVerb = liveStatus ? String(liveStatus.verb) : 'Working…';
+    const liveStatusHasTime = Boolean(liveStatus && /\\d+\\s*[ms]\\b/.test(liveStatus.meta || ''));
+    const liveStatusMeta = liveStatus ? String(liveStatus.meta || '') : '';
+    const tailToolsClaimed = Boolean(isBusy && lastMsg && lastMsg.role === 'assistant' && Array.isArray(lastMsg.tools) && lastMsg.tools.length);
+    const tailTools = tailToolsClaimed ? lastMsg.tools : [];
+    const liveGroups = groupToolCalls(tailTools);
+    let activeStepMerged = false;
+    if (paneActivity && liveGroups.length) {
+      const lastGroup = liveGroups[liveGroups.length - 1];
+      if (lastGroup.items.length === 1 && activitiesOverlap(paneActivity, lastGroup.items[0])) {
+        lastGroup.label = paneActivity;
+        lastGroup.active = true;
+        activeStepMerged = true;
+      } else if (/^Running\\s*\\(/i.test(paneActivity) && lastGroup.kind === 'other') {
+        lastGroup.active = true;
+        activeStepMerged = true;
+      }
+    }
+    if (paneActivity && !activeStepMerged) {
+      liveGroups.push({ kind: 'live', label: paneActivity, shortLabel: paneActivity, items: [paneActivity], active: true });
+    } else if (!paneActivity && liveGroups.length && !streamingText && !lastMsg?.text) {
+      liveGroups[liveGroups.length - 1].active = true;
+    }
+    const activeLiveStep = liveGroups.length && liveGroups[liveGroups.length - 1].active ? liveGroups[liveGroups.length - 1] : null;
+    const activeLiveLabel = activeLiveStep ? activeLiveStep.label : '';
+    const stableLiveCount = activeLiveStep ? liveGroups.length - 1 : liveGroups.length;
 
     const msgSig = msgs.map((m) => (m.role === 'user' ? 'u' : 'a') + ':' + (m.text ? m.text.length : 0) + ':' + (m.tools ? m.tools.length : 0)).join(',');
     const baseSig = JSON.stringify([
       msgSig,
       lastMsg?.position,
       Boolean(streamingText),
-      Boolean(liveToolLabel),
+      tailToolsClaimed,
+      stableLiveCount,
+      Boolean(activeLiveStep),
+      liveStatusHasTime,
       isBusy,
       Boolean(data.pendingSession),
       qSig,
@@ -3003,7 +3153,9 @@ function renderStepsHtml(steps) {
     const liveSig = JSON.stringify([
       streamingText.length,
       streamingText.slice(-48),
-      liveToolLabel,
+      activeLiveLabel,
+      liveStatusVerb,
+      liveStatusMeta,
     ]);
     const sig = baseSig + '|' + liveSig;
     activeTurnStartMs = isBusy ? (data.turnStartedAtMs || activeTurnStartMs || Date.now()) : null;
@@ -3024,10 +3176,27 @@ function renderStepsHtml(steps) {
           updatedInPlace = false;
         }
       }
-      if (updatedInPlace && isBusy && liveToolLabel) {
-        const latestEl = document.getElementById('live-work-latest');
-        if (latestEl) latestEl.textContent = liveToolLabel;
+      if (updatedInPlace && isBusy && activeLiveStep) {
+        const stepEl = document.getElementById('live-active-step-text');
+        if (stepEl) stepEl.innerHTML = formatToolTextHtml(activeLiveLabel);
         else updatedInPlace = false;
+      }
+      if (updatedInPlace && isBusy) {
+        const verbEl = document.getElementById('live-status-verb');
+        const metaEl = document.getElementById('live-status-meta');
+        if (verbEl && metaEl) {
+          verbEl.textContent = liveStatusVerb;
+          if (liveStatusHasTime) {
+            metaEl.textContent = '(' + liveStatusMeta + ')';
+          } else {
+            const elapsed = formatElapsedText(activeTurnStartMs);
+            metaEl.innerHTML = liveStatusMeta
+              ? '(<span id="work-elapsed">' + esc(elapsed) + '</span> · ' + esc(liveStatusMeta) + ')'
+              : '(<span id="work-elapsed">' + esc(elapsed) + '</span>)';
+          }
+        } else {
+          updatedInPlace = false;
+        }
       }
       if (updatedInPlace) {
         lastChatSig = sig;
@@ -3051,7 +3220,8 @@ function renderStepsHtml(steps) {
     let html = codexHistory?.cursor ? '<button type="button" class="s-btn load-history" onclick="loadOlderCodexHistory()">Load older messages</button>' : '';
     for (let mi = 0; mi < msgs.length; mi += 1) {
       const m = msgs[mi];
-      const tools = Array.isArray(m.tools) ? m.tools : [];
+      const hideTailTools = tailToolsClaimed && mi === msgs.length - 1;
+      const tools = !hideTailTools && Array.isArray(m.tools) ? m.tools : [];
       if (!m.text && !tools.length) continue;
       const position = Number.isInteger(m.position) ? ' data-history-position="' + m.position + '"' : '';
       html += '<div class="msg ' + m.role + '"' + position + '>';
@@ -3059,14 +3229,14 @@ function renderStepsHtml(steps) {
         html += '<div class="msg-bubble">' + renderMdLite(m.text) + '</div>';
       }
       if (tools.length) {
-        const latest = tools[tools.length - 1] || 'Tool call';
-        const stepBadge = tools.length === 1 ? '1 step' : tools.length + ' steps';
+        const groups = groupToolCalls(tools);
+        const summary = summarizeToolGroups(groups);
         const isOpen = openFolds.has(String(mi)) ? ' open' : '';
-        const stepsHtml = tools.map((t) => '<div class="tool-step">' + esc(t) + '</div>').join('');
         html += '<details class="tool-fold" data-fold-idx="' + mi + '"' + isOpen + '><summary>' +
-          '<span class="tool-latest">' + esc(latest) + '</span>' +
-          '<span class="tool-count">· ' + stepBadge + '</span>' + CHEV +
-          '</summary><div class="tool-items">' + stepsHtml + '</div></details>';
+          '<i class="cli-dot" aria-hidden="true"></i>' +
+          '<span class="tool-latest">' + formatToolTextHtml(summary) + '</span>' +
+          CHEV +
+          '</summary><div class="tool-items">' + renderToolStepsList(tools) + '</div></details>';
       }
       if (m.text) {
         html += copyButtonHtml(m.text);
@@ -3075,6 +3245,40 @@ function renderStepsHtml(steps) {
     }
     for (const item of sendingItems) {
       html += '<div class="msg user sending"><div class="msg-bubble">' + renderMdLite(item.text) + '</div>' + copyButtonHtml(item.text) + '</div>';
+    }
+    if (isBusy && liveGroups.length) {
+      html += '<div class="cli-turn" id="live-turn-steps">';
+      const earlierGroups = liveGroups.length > 3 ? liveGroups.slice(0, liveGroups.length - 3) : [];
+      const visibleGroups = liveGroups.length > 3 ? liveGroups.slice(-3) : liveGroups;
+      if (earlierGroups.length) {
+        const earlierItems = [];
+        for (const eg of earlierGroups) earlierItems.push(...eg.items);
+        const earlierLabel = earlierItems.length === 1 ? '1 earlier step' : earlierItems.length + ' earlier steps';
+        const isOpen = openFolds.has('live-earlier') ? ' open' : '';
+        html += '<details class="tool-fold cli-step-fold" data-fold-idx="live-earlier"' + isOpen + '><summary>' +
+          '<i class="cli-dot" aria-hidden="true"></i>' +
+          '<span class="tool-latest">' + esc(earlierLabel) + '</span>' + CHEV +
+          '</summary><div class="tool-items">' + renderToolStepsList(earlierItems) + '</div></details>';
+      }
+      for (let gi = 0; gi < visibleGroups.length; gi += 1) {
+        const g = visibleGroups[gi];
+        const isActive = Boolean(g.active);
+        const activeCls = isActive ? ' active' : '';
+        const textId = isActive ? ' id="live-active-step-text"' : '';
+        const hasExtraDetail = g.items.length > 1 || (g.items.length === 1 && g.items[0] !== g.label);
+        if (hasExtraDetail) {
+          const foldKey = 'live-' + (earlierGroups.length + gi);
+          const isOpen = openFolds.has(foldKey) ? ' open' : '';
+          html += '<details class="tool-fold cli-step-fold' + activeCls + '" data-fold-idx="' + foldKey + '"' + isOpen + '><summary>' +
+            '<i class="cli-dot" aria-hidden="true"></i>' +
+            '<span class="tool-latest"' + textId + '>' + formatToolTextHtml(g.label) + '</span>' + CHEV +
+            '</summary><div class="tool-items">' + renderToolStepsList(g.items) + '</div></details>';
+        } else {
+          html += '<div class="cli-step' + activeCls + '"><i class="cli-dot" aria-hidden="true"></i>' +
+            '<span class="cli-step-text"' + textId + '>' + formatToolTextHtml(g.label) + '</span></div>';
+        }
+      }
+      html += '</div>';
     }
     if (streamingText) {
       html += '<div class="msg assistant streaming"><div class="msg-bubble" id="streaming-bubble">' + renderMdLite(streamingText) + '<span class="stream-caret" aria-hidden="true"></span></div></div>';
@@ -3106,22 +3310,27 @@ function renderStepsHtml(steps) {
       html += '<button type="button" class="s-btn" onclick="respondInteractivePrompt({ action: \\'cancel\\' })">Cancel</button></div></div>';
     }
     if (isBusy) {
-      const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
-      const fmtElapsed = elapsedSec >= 60 ? (Math.floor(elapsedSec / 60) + 'm ' + (elapsedSec % 60) + 's') : (elapsedSec + 's');
-      const liveToolRow = liveToolLabel
-        ? '<div class="live-work-latest" id="live-work-latest">' + esc(liveToolLabel) + '</div>'
-        : '';
-      html += '<div class="live-work" id="live-work-card">' +
-        '<div class="live-work-head"><i class="dot live"></i>' +
-        '<span class="live-work-title">Working</span>' +
-        '<span class="live-work-elapsed" id="work-elapsed">' + fmtElapsed + '</span></div>' +
-        liveToolRow + '</div>';
+      const prov = openItem?.provider || 'claude';
+      const elapsed = formatElapsedText(activeTurnStartMs);
+      let metaHtml = '';
+      if (liveStatusHasTime) {
+        metaHtml = '(' + esc(liveStatusMeta) + ')';
+      } else if (liveStatusMeta) {
+        metaHtml = '(<span id="work-elapsed">' + esc(elapsed) + '</span> · ' + esc(liveStatusMeta) + ')';
+      } else {
+        metaHtml = '(<span id="work-elapsed">' + esc(elapsed) + '</span>)';
+      }
+      html += '<div class="cli-status" id="live-status-row" data-provider="' + esc(prov) + '">' +
+        '<span class="cli-glyph" aria-hidden="true">✳</span>' +
+        '<span class="cli-status-text">' +
+        '<span class="cli-status-verb" id="live-status-verb">' + esc(liveStatusVerb) + '</span>' +
+        '<span class="cli-status-meta" id="live-status-meta">' + metaHtml + '</span>' +
+        '</span></div>';
       if (!activeBusyTick) {
         activeBusyTick = setInterval(() => {
           const el = document.getElementById('work-elapsed');
           if (!el || !activeTurnStartMs) return;
-          const s = Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000));
-          el.textContent = s >= 60 ? (Math.floor(s / 60) + 'm ' + (s % 60) + 's') : (s + 's');
+          el.textContent = formatElapsedText(activeTurnStartMs);
         }, 1000);
       }
     } else if (sendingItems.length) {

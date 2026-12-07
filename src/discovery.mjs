@@ -133,6 +133,36 @@ function unquoteArg(val) {
     .trim();
 }
 
+function cleanMcpServer(server) {
+  return String(server || "")
+    .trim()
+    .replace(/-server$/i, "")
+    .replace(/^workspace-/, "")
+    .replace(/^agent-/, "")
+    .replace(/_(prod|official)$/i, "");
+}
+
+function formatMcpTool(server, tool, inp) {
+  const srv = cleanMcpServer(server);
+  const lowerTool = String(tool || "").toLowerCase();
+  if (srv === "ccd_turn") {
+    if (lowerTool === "update_plan") return "Updated plan";
+    if (lowerTool === "wrap_up") return "Wrapped up";
+  }
+  let action = String(tool || "");
+  if (srv && action.toLowerCase().startsWith(`${srv.toLowerCase()}_`)) {
+    action = action.slice(srv.length + 1);
+  }
+  action = action.replace(/[_-]+/g, " ").trim();
+  const rawHint = unquoteArg(inp.id || inp.query || inp.sql_name || inp.channel_id);
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawHint);
+  const argHint = isUuid ? "" : rawHint;
+  const detail = argHint && !action.includes(argHint) ? `${action} ${argHint.slice(0, 32)}` : action;
+  if (srv && detail) return `Called ${srv} (${detail.slice(0, 48)})`;
+  if (srv) return `Called ${srv}`;
+  return detail || "Called tool";
+}
+
 function cleanToolLine(name, input) {
   let inp = input || {};
   if (typeof inp === "string") {
@@ -144,14 +174,79 @@ function cleanToolLine(name, input) {
   }
   const rawName = String(name || "tool");
   const lower = rawName.toLowerCase();
-  if (inp.toolSummary) return unquoteArg(inp.toolSummary).split("\n")[0].slice(0, 72);
-  if (inp.description) return unquoteArg(inp.description).split("\n")[0].slice(0, 72);
+  const mcpMatch = rawName.match(/^mcp__([^_]+(?:[-_][^_]+)*)__(.+)$/);
+  if (mcpMatch) {
+    return formatMcpTool(mcpMatch[1], mcpMatch[2], inp);
+  }
+  if (lower === "call_mcp_tool" && (inp.ServerName || inp.ToolName)) {
+    return formatMcpTool(inp.ServerName, inp.ToolName, inp.Arguments || {});
+  }
+  if (inp.toolSummary) return unquoteArg(inp.toolSummary).split("\n")[0].slice(0, 80);
+  if (inp.description && !lower.includes("agent")) {
+    return unquoteArg(inp.description).split("\n")[0].slice(0, 80);
+  }
+  if (lower === "agent" || lower === "invoke_subagent") {
+    const label = unquoteArg(inp.Role || inp.description || inp.subagent_type || inp.TypeName);
+    return label ? `Subagent: ${label.slice(0, 60)}` : "Launched subagent";
+  }
+  if (lower === "sendmessage" || lower === "send_message") {
+    const to = unquoteArg(inp.to || inp.recipient || inp.Recipient);
+    return to ? `Messaged ${to.slice(0, 40)}` : "Sent message";
+  }
+  if (lower === "skill") {
+    const sk = unquoteArg(inp.skill);
+    return sk ? `Loaded skill ${sk}` : "Loaded skill";
+  }
+  if (lower === "toolsearch") {
+    const q = unquoteArg(inp.query);
+    if (q) {
+      const mcpSel = q.match(/^select:mcp__([^_]+(?:[-_][^_]+)*)__(.+)$/);
+      if (mcpSel) {
+        const srv = cleanMcpServer(mcpSel[1]);
+        let act = mcpSel[2];
+        if (srv && act.toLowerCase().startsWith(`${srv.toLowerCase()}_`)) act = act.slice(srv.length + 1);
+        return `Loaded ${srv} (${act.replace(/[_-]+/g, " ").trim().slice(0, 36)})`;
+      }
+      return `Loaded tools (${q.replace(/^select:/i, "").slice(0, 40)})`;
+    }
+    return "Loaded tools";
+  }
+  if (lower === "update_steps") return "Updated checklist";
+  if (lower === "askuserquestion" || lower === "ask_question") return "Asked a question";
+  if (lower === "taskstop") return "Stopped task";
+  if (lower === "artifact") {
+    const title = unquoteArg(inp.title || inp.file_path);
+    return title ? `Updated artifact ${path.basename(title)}` : "Updated artifact";
+  }
+  if (lower === "webfetch") {
+    const rawUrl = unquoteArg(inp.url);
+    if (rawUrl) {
+      try {
+        return `Fetched ${new URL(rawUrl).hostname}`;
+      } catch {
+        return `Fetched ${rawUrl.slice(0, 48)}`;
+      }
+    }
+    return "Fetched web page";
+  }
+  if (lower === "websearch" || lower === "search_web") {
+    const q = unquoteArg(inp.query);
+    return q ? `Searched web "${q.slice(0, 48)}"` : "Searched web";
+  }
+  if (lower === "glob") {
+    const pat = unquoteArg(inp.pattern);
+    return pat ? `Found files ${pat.slice(0, 48)}` : "Found files";
+  }
+  if (lower === "grep") {
+    const pat = unquoteArg(inp.pattern);
+    if (pat) return `Searched "${pat.slice(0, 48)}"`;
+  }
   const filePath = unquoteArg(inp.file_path || inp.Path || inp.path || inp.TargetFile);
   if (filePath) {
     const base = path.basename(filePath);
-    if (lower.includes("read") || lower.includes("view")) return `Reading ${base}`;
-    if (lower.includes("edit") || lower.includes("replace") || lower.includes("patch")) return `Editing ${base}`;
-    if (lower.includes("write") || lower.includes("create")) return `Writing ${base}`;
+    if (lower.includes("read") || lower.includes("view")) return `Read ${base}`;
+    if (lower.includes("edit") || lower.includes("replace") || lower.includes("patch")) return `Edited ${base}`;
+    if (lower.includes("write") || lower.includes("create")) return `Wrote ${base}`;
     return `${rawName} ${base}`;
   }
   const command = unquoteArg(inp.command || inp.cmd || inp.CommandLine);
@@ -160,12 +255,12 @@ function cleanToolLine(name, input) {
       .split("\n")[0]
       .replaceAll(HOME, "~")
       .replace(/^cd\s+[^\s;&]+\s*&&\s*/, "");
-    return `Running: ${cmd.slice(0, 64)}`;
+    return `Ran ${cmd.slice(0, 64)}`;
   }
   const query = unquoteArg(inp.pattern || inp.query || inp.Query);
-  if (query) return `Searching: "${query.slice(0, 48)}"`;
-  if (lower === "apply_patch") return "Updating files (patch)";
-  return rawName;
+  if (query) return `Searched "${query.slice(0, 48)}"`;
+  if (lower === "apply_patch") return "Edited files (patch)";
+  return rawName.replace(/[_-]+/g, " ").trim();
 }
 
 function encodeClaudeProjectDir(cwd) {

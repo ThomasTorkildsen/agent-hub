@@ -41,7 +41,7 @@ import {
   capturePane,
   createSession,
   extractInteractivePromptFromPane,
-  extractLiveActivityFromPane,
+  extractLiveStateFromPane,
   extractQueuedFromPane,
   extractStreamingFromPane,
   getSessionMeta,
@@ -940,11 +940,14 @@ const server = http.createServer(async (req, res) => {
       const qRes = buildThreadQueue({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux, chat, isBusy: busy });
       const interactivePrompt = liveTmux ? extractInteractivePromptFromPane(provider, liveTmux) : null;
       const hasSending = qRes.queued.some((item) => item.state === "sending");
+      const paneLive =
+        !interactivePrompt && liveTmux
+          ? extractLiveStateFromPane(provider, liveTmux)
+          : { activity: "", status: null };
+      if (paneLive.status) busy = true;
       const rawStreaming =
         !interactivePrompt && (busy || hasSending) && liveTmux ? extractStreamingFromPane(provider, liveTmux) : "";
       const streamingText = dedupeStreamingText(rawStreaming, chat.messages);
-      const paneActivity =
-        !interactivePrompt && (busy || hasSending) && liveTmux ? extractLiveActivityFromPane(provider, liveTmux) : "";
       if (streamingText) busy = true;
       if (interactivePrompt) busy = false;
       sendJson(res, 200, {
@@ -955,7 +958,8 @@ const server = http.createServer(async (req, res) => {
         tmuxName: qRes.tmuxName,
         queued: qRes.queued,
         streamingText,
-        liveActivity: paneActivity || chat.currentActivity || "",
+        liveActivity: busy ? paneLive.activity || chat.currentActivity || "" : "",
+        liveStatus: busy ? paneLive.status : null,
         interactivePrompt,
         busy,
       });
