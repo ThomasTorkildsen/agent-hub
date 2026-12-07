@@ -242,7 +242,7 @@ html.kb-open #screen-thread {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  padding-bottom: 24px;
+  padding-bottom: 96px;
 }
 
 /* Native Edge-to-Edge iOS List */
@@ -336,22 +336,20 @@ html.kb-open #screen-thread {
   padding: 2px 0;
   cursor: pointer;
 }
-.tab-item { position: relative; }
 .tab-badge {
-  position: absolute;
-  top: 0;
-  left: calc(50% + 7px);
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
   border-radius: 99px;
   background: var(--blue);
   color: #fff;
-  font: 700 10px/16px -apple-system, sans-serif;
+  font: 700 10.5px/17px -apple-system, sans-serif;
   text-align: center;
+  font-variant-numeric: tabular-nums;
   display: none;
+  box-shadow: 0 1px 6px rgba(10, 132, 255, 0.45);
 }
-.tab-badge.show { display: inline-block; }
+.tab-badge.show { display: inline-flex; align-items: center; justify-content: center; }
 
 .logo-wrap {
   position: relative;
@@ -1738,33 +1736,125 @@ html.kb-open .composer {
 .bar-fill.warn { background: var(--warn); }
 .bar-fill.bad { background: var(--bad); }
 
-/* Native Edge-to-Edge iOS Frosted Tab Bar */
+/* Floating Liquid Glass Bottom Dock */
 .tabbar {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  background: rgba(14, 14, 17, 0.9);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border-top: 0.5px solid var(--sep);
-  padding: 6px 0 max(8px, env(safe-area-inset-bottom));
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 18px max(14px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 58%, rgba(0, 0, 0, 0) 100%);
 }
 .tabbar.hidden { display: none; }
+.tab-dock {
+  position: relative;
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  padding: 4px;
+  width: min(256px, calc(100% - 62px));
+  height: 52px;
+  border-radius: 999px;
+  background: rgba(24, 25, 31, 0.74);
+  backdrop-filter: saturate(200%) blur(28px);
+  -webkit-backdrop-filter: saturate(200%) blur(28px);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.45),
+    0 12px 32px rgba(0, 0, 0, 0.65);
+}
+.tab-slider {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.22),
+    0 4px 12px rgba(0, 0, 0, 0.35);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.tab-dock[data-active="usage"] .tab-slider {
+  transform: translateX(100%);
+}
 .tab-item {
+  position: relative;
+  z-index: 1;
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--text-3);
-  display: flex;
-  flex-direction: column;
+  color: var(--text-2);
+  display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 0;
-  font: 500 10.5px/1 -apple-system, sans-serif;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font: 600 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  letter-spacing: -0.01em;
   cursor: pointer;
+  transition: color 180ms ease, transform 120ms ease;
 }
-.tab-item svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-.tab-item.active { color: var(--text); }
+.tab-item:active { transform: scale(0.95); }
+.tab-item svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tab-item.active { color: #ffffff; }
+.tab-item.active svg { transform: scale(1.06); }
+.tab-fab {
+  pointer-events: auto;
+  appearance: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 0.5px solid rgba(100, 175, 255, 0.35);
+  background: linear-gradient(180deg, rgba(28, 142, 255, 0.92) 0%, rgba(10, 118, 238, 0.92) 100%);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  cursor: pointer;
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.38),
+    0 10px 26px rgba(10, 132, 255, 0.38),
+    0 4px 12px rgba(0, 0, 0, 0.55);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), filter 140ms ease;
+}
+.tab-fab:active { transform: scale(0.92); filter: brightness(0.92); }
+.tab-fab svg {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-slider, .tab-item, .tab-item svg, .tab-fab { transition: none; }
+}
 
 /* Native Bottom Sheet */
 .sheet-bg {
@@ -1820,7 +1910,7 @@ html.kb-open .composer {
 .close-thread-buttons .danger { background: #752824; border-color: #752824; color: #fff; }
 #close-thread-confirmation .thread-close-error { margin: 0 0 12px; }
 .load-history { align-self: center; margin: 6px 0; }
-#thread-action-btn[hidden], #hidden-filter[hidden], .thread-actions[hidden], .thread-actions [hidden] { display: none; }
+#thread-action-btn[hidden], #filters-bar[hidden], #hidden-filter[hidden], .thread-actions[hidden], .thread-actions [hidden] { display: none; }
 .new-picker {
   display: flex;
   flex-direction: column;
@@ -1895,19 +1985,13 @@ html.kb-open .composer {
       <button class="nav-btn" id="refresh-btn" onclick="manualRefresh()" aria-label="Refresh">
         <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
       </button>
-      <button class="nav-btn primary" onclick="openNewModal()" aria-label="New thread">
-        <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
     </div>
   </header>
 
   <section class="screen active" id="screen-threads">
-    <div class="filters">
+    <div class="filters" id="filters-bar" hidden>
       <button class="filter-tab active" data-filter="all" onclick="setFilter('all')">All</button>
-      <button class="filter-tab" data-filter="claude" onclick="setFilter('claude')">Claude</button>
-      <button class="filter-tab" data-filter="codex" onclick="setFilter('codex')">Codex</button>
-      <button class="filter-tab" data-filter="agy" onclick="setFilter('agy')">Antigravity</button>
-      <button class="filter-tab" data-filter="hidden" id="hidden-filter" onclick="setFilter('hidden')" hidden>Hidden</button>
+      <button class="filter-tab" data-filter="hidden" id="hidden-filter" onclick="setFilter('hidden')">Hidden</button>
     </div>
     <div class="ptr" id="ptr-threads">Pull down to refresh</div>
     <p class="thread-close-error" id="thread-list-close-error" role="alert" hidden></p>
@@ -2036,14 +2120,20 @@ html.kb-open .composer {
   </section>
 
   <nav class="tabbar" id="tabbar">
-    <button class="tab-item active" data-tab="threads" onclick="setTab('threads')">
-      <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      <span class="tab-badge" id="tab-unread-badge"></span>
-      <span>Threads</span>
-    </button>
-    <button class="tab-item" data-tab="usage" onclick="setTab('usage')">
-      <svg viewBox="0 0 24 24"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-      <span>Quotas</span>
+    <div class="tab-dock" id="tab-dock" data-active="threads">
+      <div class="tab-slider" aria-hidden="true"></div>
+      <button class="tab-item active" data-tab="threads" onclick="setTab('threads')">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Threads</span>
+        <span class="tab-badge" id="tab-unread-badge"></span>
+      </button>
+      <button class="tab-item" data-tab="usage" onclick="setTab('usage')">
+        <svg viewBox="0 0 24 24"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+        <span>Quotas</span>
+      </button>
+    </div>
+    <button type="button" class="tab-fab" onclick="openNewModal()" aria-label="New thread">
+      <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     </button>
   </nav>
 </div>
@@ -2491,6 +2581,8 @@ window.setTab = (name) => {
   for (const el of document.querySelectorAll('.screen')) {
     el.classList.toggle('active', el.id === 'screen-' + name);
   }
+  const dock = document.getElementById('tab-dock');
+  if (dock) dock.dataset.active = name;
   for (const el of document.querySelectorAll('.tab-item')) {
     el.classList.toggle('active', el.dataset.tab === name);
   }
@@ -2789,8 +2881,10 @@ function renderActiveRow(s, idx) {
 function renderThreads() {
   if (rowSwipe || Date.now() < sectionAnimUntil) return;
   syncProjectGroupBtn();
-  const hiddenFilter = document.getElementById('hidden-filter');
-  hiddenFilter.hidden = filter !== 'hidden' && !threads.some((thread) => thread.hidden);
+  const filtersBar = document.getElementById('filters-bar');
+  const hasHidden = threads.some((thread) => thread.hidden);
+  if (!hasHidden && filter === 'hidden') filter = 'all';
+  if (filtersBar) filtersBar.hidden = filter !== 'hidden' && !hasHidden;
   let totalUnread = 0;
   for (const t of threads) {
     if (t.hidden) continue;
