@@ -990,7 +990,7 @@ html.kb-open #screen-thread {
   color: inherit;
 }
 .tool-fold {
-  margin-bottom: 8px;
+  margin-top: 6px;
   max-width: 100%;
 }
 .tool-fold > summary {
@@ -2971,10 +2971,7 @@ function renderStepsHtml(steps) {
 
     const qSig = allPending.map((item) => item.state + ':' + item.text + (item.canSendNow ? '!' : '')).join('|');
     const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
-    const activeAssistantIdx = isBusy && lastMsg && lastMsg.role === 'assistant' ? msgs.length - 1 : -1;
-    const activeSteps = activeAssistantIdx >= 0 ? messageSteps(lastMsg) : [];
-    const activeTools = activeSteps.filter((s) => s.kind === 'tool');
-    const activeNotes = activeSteps.filter((s) => s.kind === 'note');
+    const lastToolsCount = lastMsg && Array.isArray(lastMsg.tools) ? lastMsg.tools.length : 0;
     const lastTextLen = lastMsg && lastMsg.text ? lastMsg.text.length : 0;
     const streamingText = String(data.streamingText || '');
     const promptObj = data.interactivePrompt || null;
@@ -2986,21 +2983,16 @@ function renderStepsHtml(steps) {
       liveWorkOpen = false;
       lastLiveToolLabel = '';
     }
-    const candidateTool = activeTools.length
-      ? activeTools[activeTools.length - 1].text
-      : String(data.currentTool || data.liveActivity || data.currentActivity || '').trim();
+    const candidateTool = String(data.currentTool || data.currentActivity || data.liveActivity || '').trim();
     if (candidateTool) lastLiveToolLabel = candidateTool;
     const liveToolLabel = isBusy ? lastLiveToolLabel : '';
 
-    const notesSig = activeNotes.map((n) => n.text.length).join(',');
+    const msgSig = msgs.map((m) => (m.role === 'user' ? 'u' : 'a') + ':' + (m.text ? m.text.length : 0) + ':' + (m.tools ? m.tools.length : 0)).join(',');
     const baseSig = JSON.stringify([
-      msgs.length,
+      msgSig,
       lastMsg?.position,
-      lastTextLen,
-      activeAssistantIdx,
-      notesSig,
       Boolean(streamingText),
-      activeTools.length > 0 || Boolean(liveToolLabel),
+      Boolean(liveToolLabel),
       isBusy,
       Boolean(data.pendingSession),
       qSig,
@@ -3011,7 +3003,6 @@ function renderStepsHtml(steps) {
     const liveSig = JSON.stringify([
       streamingText.length,
       streamingText.slice(-48),
-      activeTools.length,
       liveToolLabel,
     ]);
     const sig = baseSig + '|' + liveSig;
@@ -3033,21 +3024,10 @@ function renderStepsHtml(steps) {
           updatedInPlace = false;
         }
       }
-      if (updatedInPlace && isBusy && (activeTools.length > 0 || liveToolLabel)) {
+      if (updatedInPlace && isBusy && liveToolLabel) {
         const latestEl = document.getElementById('live-work-latest');
-        const countEl = document.getElementById('live-work-count');
-        const stepsEl = document.getElementById('live-work-steps');
-        if (latestEl) {
-          latestEl.textContent = liveToolLabel || 'Working';
-          if (countEl) countEl.textContent = activeTools.length ? (activeTools.length === 1 ? '1 step' : activeTools.length + ' steps') : '';
-          if (stepsEl && activeTools.length) {
-            const atBottom = stepsEl.scrollHeight - stepsEl.scrollTop - stepsEl.clientHeight < 24;
-            stepsEl.innerHTML = renderStepsHtml(activeTools);
-            if (atBottom) stepsEl.scrollTop = stepsEl.scrollHeight;
-          }
-        } else {
-          updatedInPlace = false;
-        }
+        if (latestEl) latestEl.textContent = liveToolLabel;
+        else updatedInPlace = false;
       }
       if (updatedInPlace) {
         lastChatSig = sig;
@@ -3058,6 +3038,11 @@ function renderStepsHtml(steps) {
       }
     }
 
+    const openFolds = new Set();
+    for (const det of chatEl.querySelectorAll('details.tool-fold[open][data-fold-idx]')) {
+      openFolds.add(det.dataset.foldIdx);
+    }
+
     lastChatSig = sig;
     lastBaseSig = baseSig;
     lastStreamingText = streamingText;
@@ -3066,41 +3051,24 @@ function renderStepsHtml(steps) {
     let html = codexHistory?.cursor ? '<button type="button" class="s-btn load-history" onclick="loadOlderCodexHistory()">Load older messages</button>' : '';
     for (let mi = 0; mi < msgs.length; mi += 1) {
       const m = msgs[mi];
-      const isActiveAssistant = mi === activeAssistantIdx;
-      const steps = messageSteps(m);
-      const toolSteps = steps.filter((s) => s.kind === 'tool');
-      const noteSteps = steps.filter((s) => s.kind === 'note');
-      if (isActiveAssistant) {
-        if (!noteSteps.length && !m.text) continue;
-        html += '<div class="msg assistant">';
-        if (noteSteps.length) {
-          html += '<div class="msg-updates">' + noteSteps.map((n) => '<div class="update-item">' + renderMdLite(n.text) + '</div>').join('') + '</div>';
-        }
-        if (m.text) {
-          html += '<div class="msg-bubble">' + renderMdLite(m.text) + '</div>';
-        }
-        html += '</div>';
-        continue;
-      }
-      const showFold = toolSteps.length > 0 || noteSteps.length > 3;
-      const showInlineNotes = noteSteps.length > 0 && noteSteps.length <= 3;
-      if (!m.text && !showFold && !showInlineNotes) continue;
+      const tools = Array.isArray(m.tools) ? m.tools : [];
+      if (!m.text && !tools.length) continue;
       const position = Number.isInteger(m.position) ? ' data-history-position="' + m.position + '"' : '';
       html += '<div class="msg ' + m.role + '"' + position + '>';
-      if (showInlineNotes) {
-        html += '<div class="msg-updates">' + noteSteps.map((n) => '<div class="update-item">' + renderMdLite(n.text) + '</div>').join('') + '</div>';
-      }
-      if (showFold) {
-        const foldSteps = showInlineNotes ? toolSteps : steps;
-        const lastTool = toolSteps.length ? toolSteps[toolSteps.length - 1] : foldSteps[foldSteps.length - 1];
-        const summaryBadge = formatStepSummary(foldSteps);
-        html += '<details class="tool-fold"><summary>' +
-          '<span class="tool-latest">' + esc(lastTool.text) + '</span>' +
-          '<span class="tool-count">· ' + esc(summaryBadge) + '</span>' + CHEV +
-          '</summary><div class="tool-items">' + renderStepsHtml(foldSteps) + '</div></details>';
-      }
       if (m.text) {
         html += '<div class="msg-bubble">' + renderMdLite(m.text) + '</div>';
+      }
+      if (tools.length) {
+        const latest = tools[tools.length - 1] || 'Tool call';
+        const stepBadge = tools.length === 1 ? '1 step' : tools.length + ' steps';
+        const isOpen = openFolds.has(String(mi)) ? ' open' : '';
+        const stepsHtml = tools.map((t) => '<div class="tool-step">' + esc(t) + '</div>').join('');
+        html += '<details class="tool-fold" data-fold-idx="' + mi + '"' + isOpen + '><summary>' +
+          '<span class="tool-latest">' + esc(latest) + '</span>' +
+          '<span class="tool-count">· ' + stepBadge + '</span>' + CHEV +
+          '</summary><div class="tool-items">' + stepsHtml + '</div></details>';
+      }
+      if (m.text) {
         html += copyButtonHtml(m.text);
       }
       html += '</div>';
@@ -3140,24 +3108,14 @@ function renderStepsHtml(steps) {
     if (isBusy) {
       const elapsedSec = activeTurnStartMs ? Math.max(0, Math.floor((Date.now() - activeTurnStartMs) / 1000)) : 0;
       const fmtElapsed = elapsedSec >= 60 ? (Math.floor(elapsedSec / 60) + 'm ' + (elapsedSec % 60) + 's') : (elapsedSec + 's');
-      let toolsSection = '';
-      if (activeTools.length > 0 || liveToolLabel) {
-        const stepBadge = activeTools.length ? (activeTools.length === 1 ? '1 step' : activeTools.length + ' steps') : '';
-        const toggleDisabled = activeTools.length === 0 ? ' disabled' : '';
-        const chevOrEmpty = activeTools.length > 0 ? CHEV : '';
-        const stepsDrawer = activeTools.length > 0
-          ? '<div class="live-work-steps" id="live-work-steps">' + renderStepsHtml(activeTools) + '</div>'
-          : '';
-        toolsSection = '<button type="button" class="live-work-toggle" onclick="toggleLiveWork()"' + toggleDisabled + '>' +
-          '<span class="live-work-latest" id="live-work-latest">' + esc(liveToolLabel) + '</span>' +
-          '<span class="live-work-count" id="live-work-count">' + esc(stepBadge) + '</span>' + chevOrEmpty +
-          '</button>' + stepsDrawer;
-      }
-      html += '<div class="live-work' + (liveWorkOpen ? ' open' : '') + '" id="live-work-card">' +
+      const liveToolRow = liveToolLabel
+        ? '<div class="live-work-latest" id="live-work-latest">' + esc(liveToolLabel) + '</div>'
+        : '';
+      html += '<div class="live-work" id="live-work-card">' +
         '<div class="live-work-head"><i class="dot live"></i>' +
-        '<span class="live-work-title" id="live-work-title">Working</span>' +
+        '<span class="live-work-title">Working</span>' +
         '<span class="live-work-elapsed" id="work-elapsed">' + fmtElapsed + '</span></div>' +
-        toolsSection + '</div>';
+        liveToolRow + '</div>';
       if (!activeBusyTick) {
         activeBusyTick = setInterval(() => {
           const el = document.getElementById('work-elapsed');

@@ -244,12 +244,12 @@ function normalizeStreamCompare(text) {
 function dedupeStreamingText(rawStreaming, messages) {
   const clean = String(rawStreaming || "").trim();
   if (!clean) return "";
-  const lastAssistant = [...(messages || [])]
-    .reverse()
-    .find((m) => m.role === "assistant" && (m.text || m.steps?.some((s) => s.kind === "note")));
-  if (!lastAssistant) return clean;
-  const noteTexts = (lastAssistant.steps || []).filter((s) => s.kind === "note").map((s) => s.text);
-  const normKnown = normalizeStreamCompare([...noteTexts, lastAssistant.text || ""].join("\n\n"));
+  const recentAssistantTexts = (messages || [])
+    .slice(-6)
+    .filter((m) => m.role === "assistant" && m.text)
+    .map((m) => m.text);
+  if (!recentAssistantTexts.length) return clean;
+  const normKnown = normalizeStreamCompare(recentAssistantTexts.join("\n\n"));
   if (!normKnown) return clean;
 
   const paragraphs = clean.split(/\n{2,}/);
@@ -945,7 +945,7 @@ const server = http.createServer(async (req, res) => {
       const streamingText = dedupeStreamingText(rawStreaming, chat.messages);
       const paneActivity =
         !interactivePrompt && (busy || hasSending) && liveTmux ? extractLiveActivityFromPane(provider, liveTmux) : "";
-      if (streamingText || paneActivity) busy = true;
+      if (streamingText) busy = true;
       if (interactivePrompt) busy = false;
       sendJson(res, 200, {
         ...chat,
