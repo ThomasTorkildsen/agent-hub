@@ -2660,7 +2660,7 @@ async function pollThreadChat() {
       if (na === nb) return true;
       const sh = na.length <= nb.length ? na : nb;
       const lg = na.length <= nb.length ? nb : na;
-      return sh.length >= 12 && lg.startsWith(sh);
+      return sh.length >= 12 && lg.includes(sh);
     };
 
     if (pendingEcho.length) {
@@ -3479,8 +3479,26 @@ async function deliverDictation(session, text) {
 
   session.phase = 'sending';
   renderVoice();
+  const draftBefore = promptEl.value;
+  const readyAttachments = attachments.filter((attachment) => attachment.path);
+  const attachmentLines = readyAttachments.map((attachment) => {
+    if (attachment.kind === 'file') return 'See attachment (' + attachment.label + '): ' + attachment.path;
+    return 'See image: ' + attachment.path;
+  }).join('\\n');
+  const combinedText = [draftBefore.trim(), text.trim()].filter(Boolean).join(' ');
+  const payload = [combinedText, attachmentLines].filter(Boolean).join('\\n\\n');
   try {
-    await sendThreadMessage(session.thread, text.trim());
+    await sendThreadMessage(session.thread, payload);
+    if (openItem === session.thread) {
+      if (promptEl.value === draftBefore) {
+        promptEl.value = '';
+        promptEl.style.height = 'auto';
+      }
+      for (const attachment of readyAttachments) {
+        const index = attachments.indexOf(attachment);
+        if (index >= 0) removeAttachment(index);
+      }
+    }
     if (voice === session) cancelDictation();
   } catch {
     if (voice !== session || openItem !== session.thread) return;

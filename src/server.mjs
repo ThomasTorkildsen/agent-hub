@@ -168,7 +168,7 @@ function queueTextsMatch(a, b) {
   if (na === nb) return true;
   const shorter = na.length <= nb.length ? na : nb;
   const longer = na.length <= nb.length ? nb : na;
-  if (shorter.length >= 12 && longer.startsWith(shorter)) return true;
+  if (shorter.length >= 12 && longer.includes(shorter)) return true;
   return false;
 }
 
@@ -313,8 +313,14 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
     for (const item of raw) {
       const ageMs = now - (item.sentAtMs || 0);
       const alreadyInTranscript = recentUsers.some((u) => queueTextsMatch(item.text, u));
+      const turnStartedAfterSend =
+        item.state !== "queued" &&
+        paneQueue.length === 0 &&
+        cliQueue.length === 0 &&
+        Number.isFinite(chat.turnStartedAtMs) &&
+        chat.turnStartedAtMs >= (item.sentAtMs || 0) - 1500;
       const staleIdle = !isBusy && !chat.busy && paneQueue.length === 0 && cliQueue.length === 0 && ageMs > idleLimitMs;
-      if (alreadyInTranscript || ageMs > 15 * 60_000 || staleIdle) {
+      if (alreadyInTranscript || turnStartedAfterSend || ageMs > 15 * 60_000 || staleIdle) {
         hubChanged = true;
         continue;
       }
