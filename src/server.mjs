@@ -437,7 +437,7 @@ function buildThreadQueue({ provider, sessionId, tmuxName, chat, isBusy = false 
       source: "hub",
       state,
       truncated: false,
-      canSendNow: state === "queued" && provider === "agy" && Boolean(isBusy || chat.busy),
+      canSendNow: state === "queued" && (provider === "agy" || provider === "claude") && Boolean(isBusy || chat.busy),
     });
   }
 

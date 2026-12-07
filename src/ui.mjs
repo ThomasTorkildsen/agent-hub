@@ -2959,7 +2959,7 @@ async function pollThreadChat() {
         text: entry.text,
         source: 'local',
         state: entry.state === 'queued' ? 'queued' : 'sending',
-        canSendNow: entry.state === 'queued' && openItem && openItem.provider === 'agy' && isBusy,
+        canSendNow: entry.state === 'queued' && openItem && (openItem.provider === 'agy' || openItem.provider === 'claude') && isBusy,
       })),
     ];
     const sendingItems = allPending.filter((item) => item.state === 'sending');

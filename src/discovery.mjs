@@ -591,7 +591,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
               text: cleaned.slice(0, 12000),
               atMs: ev.timestamp ? Date.parse(ev.timestamp) || Date.now() : Date.now(),
               source: "cli",
-              canSendNow: false,
+              canSendNow: true,
             });
           }
         } else if (op === "dequeue") {

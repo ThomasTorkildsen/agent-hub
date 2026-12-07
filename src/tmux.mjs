@@ -325,7 +325,9 @@ export function extractQueuedFromPane(provider, name) {
     if (tail.length === 0) return [];
     const tailJoined = tail.join("\n");
     const hasQueueCue =
-      /queued\s+message|edit\s+queued|alt\+m\s+to\s+send\s+immediately|tab\s+to\s+queue/i.test(tailJoined);
+      /queued\s+message|edit\s+queued|alt\+m\s+to\s+send\s+immediately|ctrl\+x\s+ctrl\+s\s+to\s+send\s+now|tab\s+to\s+queue/i.test(
+        tailJoined,
+      );
 
     const items = [];
     if (provider === "agy" && hasQueueCue) {
@@ -372,7 +374,7 @@ export function extractQueuedFromPane(provider, name) {
           text,
           truncated: /(?:\.{3}|…)$/.test(text),
           source: "pane",
-          canSendNow: false,
+          canSendNow: true,
         });
       }
       return items;
@@ -385,7 +387,7 @@ export function extractQueuedFromPane(provider, name) {
 }
 
 const STREAM_CHROME_RE =
-  /^(?:[·✢✳✶✻✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+|\+\s+[A-Z][^\n]+(?:…|\.\.\.)|※\s+|[⎿└]\s+Tip:|Kopier(?:\s+utkast\s+\[-\])?$|Press\s+up\s+to\s+edit|esc\s+to\s+cancel|ctrl\+o\s+to\s+expand|\(ctrl\+b\b)/i;
+  /^(?:[·✢✳✶✻✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣷⣯⣟⡿⢿⣻⣽⣾]\s+|\+\s+[A-Z][^\n]+(?:…|\.\.\.)|※\s+|[⎿└]\s+Tip:|Kopier(?:\s+utkast\s+\[-\])?$|Press\s+up\s+to\s+edit|ctrl\+x\s+ctrl\+s\s+to\s+send\s+now|esc\s+to\s+cancel|ctrl\+o\s+to\s+expand|\(ctrl\+b\b)/i;
 const CLAUDE_TOOL_HEAD_RE =
   /^(?:(?:Read|Edit|Write|Bash|Glob|Grep|Agent|Task|WebFetch|WebSearch|Update|Search|List|Explore)\s*\(|(?:Calling|Called|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Exploring|Explored|Fetching|Fetched|Compacted)\b)/;
 const CLAUDE_ACTIVITY_LINE_RE =
@@ -1017,6 +1019,12 @@ export function sendQueuedImmediately(provider, name) {
     runTmux(["send-keys", "-t", name, "Up"]);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 110);
     runTmux(["send-keys", "-t", name, "M-m"]);
+    return true;
+  }
+  if (provider === "claude") {
+    runTmux(["send-keys", "-t", name, "C-x"]);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80);
+    runTmux(["send-keys", "-t", name, "C-s"]);
     return true;
   }
   return false;
