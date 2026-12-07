@@ -304,6 +304,8 @@ export function readTranscriptFile(file, maxLines = 20) {
         for (const part of ev.message.content) {
           if (part.type === "text" && part.text?.trim()) {
             entries.push(`Claude: ${part.text.trim().split("\n")[0].slice(0, 140)}`);
+          } else if (ev.thinkingDisplay === "updates" && part.type === "thinking" && part.thinking?.trim()) {
+            entries.push(`Claude: ${part.thinking.trim().split("\n")[0].slice(0, 140)}`);
           } else if (part.type === "tool_use") {
             entries.push(cleanToolLine(part.name, part.input));
           }
@@ -535,6 +537,8 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         for (const part of ev.message.content) {
           if (part.type === "text" && part.text?.trim()) {
             texts.push(part.text.trim());
+          } else if (ev.thinkingDisplay === "updates" && part.type === "thinking" && part.thinking?.trim()) {
+            texts.push(part.thinking.trim());
           } else if (part.type === "tool_use") {
             tools.push(cleanToolLine(part.name, part.input));
           }
