@@ -1235,6 +1235,12 @@ html.kb-open .composer {
 .send-circle svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Clean Native Quotas List */
+.usage-updated {
+  padding: 6px 16px 2px;
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
 .usage-row {
   padding: 12px 16px;
   border-bottom: 0.5px solid var(--sep);
@@ -4049,6 +4055,15 @@ function sevCls(pct) {
   return 'ok';
 }
 
+function fmtUpdatedAt(iso) {
+  const ms = Date.parse(iso || '');
+  if (!Number.isFinite(ms)) return '';
+  const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms));
+  const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  const rel = diffSec < 10 ? 'just now' : ago(ms) + ' ago';
+  return 'Updated ' + clock + ' · ' + rel;
+}
+
 async function fetchUsage(force = false) {
   try {
     const r = await fetch(force ? '/api/usage?fresh=1' : '/api/usage');
@@ -4060,10 +4075,15 @@ async function fetchUsage(force = false) {
       renderNewPicker();
     }
     let html = '';
+    const updatedTxt = fmtUpdatedAt(data.updatedAt);
+    if (updatedTxt) {
+      html += '<div class="usage-updated" id="usage-updated">' + esc(updatedTxt) + '</div>';
+    }
     for (const p of data.providers || []) {
       const subParts = [];
       if (p.meta && p.meta.email) subParts.push(p.meta.email);
       if (p.meta && p.meta.plan) subParts.push(p.meta.plan);
+      if (p.stale) subParts.push('cached');
       const secSub = subParts.join(' · ');
       const visible = (p.windows || []).filter((w) => !(p.id === 'agy' && w.usedPercent === 0 && !w.resetsAt));
       html += '<div class="sec-label"><span>' + esc(p.name) + '</span><span class="sec-sub">' + esc(secSub) + '</span></div>';
