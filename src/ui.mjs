@@ -1896,6 +1896,14 @@ function renderMdBlocks(chunk) {
         } else if (items.length && /^\\s{2,}\\S/.test(lines[i]) && !/^\\s*(?:#|\\d+\\.\\s|>)/.test(lines[i])) {
           items[items.length - 1] += ' ' + lines[i].trim();
           i += 1;
+        } else if (!lines[i].trim()) {
+          let k = i;
+          while (k < lines.length && !lines[k].trim()) k += 1;
+          if (k < lines.length && /^\\s*[-*•]\\s+/.test(lines[k])) {
+            i = k;
+          } else {
+            break;
+          }
         } else {
           break;
         }
@@ -1904,21 +1912,48 @@ function renderMdBlocks(chunk) {
       continue;
     }
 
-    if (/^\\s*\\d+\\.\\s+/.test(line)) {
+    const firstOl = line.match(/^\\s*(\\d+)\\.\\s+(.*)$/);
+    if (firstOl) {
+      const startNum = Number(firstOl[1]) || 1;
       const items = [];
       while (i < lines.length) {
-        const lm = lines[i].match(/^\\s*\\d+\\.\\s+(.*)$/);
+        const lm = lines[i].match(/^\\s*(\\d+)\\.\\s+(.*)$/);
         if (lm) {
-          items.push(lm[1]);
+          items.push({ num: Number(lm[1]) || (items.length + startNum), text: lm[2], subItems: [] });
           i += 1;
-        } else if (items.length && /^\\s{2,}\\S/.test(lines[i]) && !/^\\s*(?:#|[-*•]\\s|>)/.test(lines[i])) {
-          items[items.length - 1] += ' ' + lines[i].trim();
-          i += 1;
+        } else if (items.length) {
+          const subBullet = lines[i].match(/^\\s{2,}[-*•]\\s+(.*)$/);
+          if (subBullet) {
+            items[items.length - 1].subItems.push(subBullet[1]);
+            i += 1;
+          } else if (/^\\s{2,}\\S/.test(lines[i]) && !/^\\s*(?:#|>)/.test(lines[i])) {
+            const cur = items[items.length - 1];
+            if (cur.subItems.length) cur.subItems[cur.subItems.length - 1] += ' ' + lines[i].trim();
+            else cur.text += ' ' + lines[i].trim();
+            i += 1;
+          } else if (!lines[i].trim()) {
+            let k = i;
+            while (k < lines.length && !lines[k].trim()) k += 1;
+            if (k < lines.length && (/^\\s*\\d+\\.\\s+/.test(lines[k]) || /^\\s{2,}[-*•]\\s+/.test(lines[k]))) {
+              i = k;
+            } else {
+              break;
+            }
+          } else {
+            break;
+          }
         } else {
           break;
         }
       }
-      out.push('<ol>' + items.map((it) => '<li>' + renderInlineMd(it) + '</li>').join('') + '</ol>');
+      const olOpen = startNum !== 1 ? '<ol start="' + startNum + '">' : '<ol>';
+      const liHtml = items.map((it) => {
+        const sub = it.subItems.length
+          ? '<ul>' + it.subItems.map((s) => '<li>' + renderInlineMd(s) + '</li>').join('') + '</ul>'
+          : '';
+        return '<li value="' + it.num + '">' + renderInlineMd(it.text) + sub + '</li>';
+      }).join('');
+      out.push(olOpen + liHtml + '</ol>');
       continue;
     }
 
