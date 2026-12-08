@@ -1250,7 +1250,18 @@ const server = http.createServer(async (req, res) => {
       });
 
       let lastContent = null;
+      let timer = null;
+      const stop = () => {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      };
       const push = () => {
+        if (res.writableEnded) {
+          stop();
+          return;
+        }
         try {
           const content = capturePane(name, 250);
           if (content !== lastContent) {
@@ -1259,14 +1270,16 @@ const server = http.createServer(async (req, res) => {
           }
         } catch {
           res.write(`event: error\ndata: ${JSON.stringify({ error: "Session no longer exists" })}\n\n`);
-          clearInterval(timer);
+          stop();
           res.end();
         }
       };
 
       push();
-      const timer = setInterval(push, 450);
-      req.on("close", () => clearInterval(timer));
+      if (!res.writableEnded) {
+        timer = setInterval(push, 450);
+        req.on("close", stop);
+      }
       return;
     }
 
@@ -1280,6 +1293,10 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { error: "Not found" });
   } catch (err) {
+    if (res.headersSent) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
     sendJson(res, 400, { error: err.message });
   }
 });
