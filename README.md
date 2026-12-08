@@ -190,6 +190,8 @@ All runtime state and secrets are stored outside the repo in `~/.local/share/age
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `AGENT_HUB_HOME` | `~/.local/share/agent-hub` | Directory for `.token`, `.vapid.json`, uploads, logs, and state files |
+| `AGENT_HUB_READONLY` | unset | Set to `1` to block every write endpoint (send input, create/close/delete sessions, uploads); browsing only |
+| `AGENT_HUB_TRANSCRIPT_LIMIT` / `_DAYS` | `1000` / `14` | How many recent `~/.claude/projects/*/*.jsonl` transcripts (incl. headless `claude -p` runs) are listed |
 | `AGENT_HUB_PORT` | `4848` | Local loopback port proxied by Tailscale Serve |
 | `AGENT_HUB_DEFAULT_CWD` | `$HOME` | Default working directory for new sessions started from mobile |
 | `AGENT_HUB_VAPID_SUBJECT` | `mailto:agent-hub@localhost` | Contact URI for Web Push VAPID headers |

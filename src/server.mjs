@@ -518,6 +518,9 @@ export function ensureToken() {
 }
 
 const TOKEN = ensureToken();
+// Read-only mode: only browsing is allowed, nothing can send input, spawn, kill, or delete.
+const READONLY = process.env.AGENT_HUB_READONLY === "1";
+const READONLY_POST_ALLOWED = new Set(["/api/threads/read"]);
 
 function detectAllowedTailscaleLogin() {
   try {
@@ -866,6 +869,11 @@ const server = http.createServer(async (req, res) => {
   if (!isAuthed(req)) {
     res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
     res.end("Not authenticated. Scan the QR code from 'hub status --qr' on your Mac.");
+    return;
+  }
+
+  if (READONLY && req.method !== "GET" && !READONLY_POST_ALLOWED.has(url.pathname)) {
+    sendJson(res, 403, { error: "Agent Hub is running in read-only mode." });
     return;
   }
 

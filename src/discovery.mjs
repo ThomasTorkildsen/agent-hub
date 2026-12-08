@@ -1304,6 +1304,104 @@ function discoverHistoricalClaudeThreads(excludeIds, limit = 12) {
   return results;
 }
 
+// Read-only source: every top-level transcript under ~/.claude/projects, so headless
+// `claude -p` runs (which never reach history.jsonl) show up too, live and finished.
+const TRANSCRIPT_LIMIT = Number(process.env.AGENT_HUB_TRANSCRIPT_LIMIT || 1000);
+const TRANSCRIPT_DAYS = Number(process.env.AGENT_HUB_TRANSCRIPT_DAYS || 14);
+const TRANSCRIPT_LIVE_MS = 2 * 60 * 1000;
+const transcriptMetaCache = new Map();
+
+function readTranscriptHead(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(64 * 1024);
+    let n = 0;
+    try {
+      n = fs.readSync(fd, buf, 0, buf.length, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const m = buf.subarray(0, n).toString("utf8").match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+    return m ? JSON.parse(`"${m[1]}"`) : "";
+  } catch {
+    return "";
+  }
+}
+
+function discoverTranscriptClaudeThreads(excludeIds, { limit = TRANSCRIPT_LIMIT, days = TRANSCRIPT_DAYS } = {}) {
+  const projectsDir = path.join(HOME, ".claude/projects");
+  const cutoff = Date.now() - days * 86400000;
+  const files = [];
+  try {
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const pDir = path.join(projectsDir, proj);
+      let entries;
+      try {
+        entries = fs.readdirSync(pDir);
+      } catch {
+        continue;
+      }
+      for (const f of entries) {
+        if (!f.endsWith(".jsonl")) continue;
+        const id = f.slice(0, -".jsonl".length);
+        if (excludeIds.has(id)) continue;
+        try {
+          const st = fs.statSync(path.join(pDir, f));
+          if (st.mtimeMs >= cutoff) files.push({ id, file: path.join(pDir, f), proj, mtimeMs: st.mtimeMs, size: st.size });
+        } catch {
+          // File vanished.
+        }
+      }
+    }
+  } catch {
+    return [];
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const now = Date.now();
+  const results = [];
+  for (const item of files.slice(0, limit)) {
+    const key = `${item.file}:${item.mtimeMs}:${item.size}`;
+    let meta = transcriptMetaCache.get(item.file);
+    if (!meta || meta.key !== key) {
+      const preview = readTranscriptFile(item.file, 3);
+      meta = {
+        key,
+        cwd: readTranscriptHead(item.file) || "",
+        title: preview.customTitle || readFirstUserPrompt(item.file),
+        model: preview.model,
+        effort: preview.effort,
+        lastLine: preview.lines.at(-1) || "",
+        readyAtMs: preview.readyAtMs || null,
+        lastActivityMs: preview.lastActivityMs || 0,
+      };
+      transcriptMetaCache.set(item.file, meta);
+    }
+    const rawCwd = meta.cwd || item.proj;
+    const live = now - item.mtimeMs < TRANSCRIPT_LIVE_MS;
+    const fmtM = formatModelAndEffort("claude", meta.model, meta.effort || getDefaultClaudeEffort());
+    results.push({
+      id: item.id,
+      provider: "claude",
+      kind: "main",
+      title: humanizeTitle(meta.title || shortProject(rawCwd), "Claude session"),
+      cwd: shortProject(rawCwd),
+      rawCwd,
+      filePath: item.file,
+      status: live ? "active" : "idle",
+      liveState: live ? "busy" : undefined,
+      model: fmtM.model || null,
+      effort: fmtM.effort || null,
+      modelLabel: fmtM.label || "",
+      updatedAtMs: Math.max(item.mtimeMs, meta.lastActivityMs),
+      readyAtMs: meta.readyAtMs,
+      lastLine: meta.lastLine,
+      resumable: false,
+      children: [],
+    });
+  }
+  return results;
+}
+
 function cleanBackgroundShellTitle(command) {
   const evalMatch = String(command || "").match(/\beval\s+'([^']+)'/);
   let cmd = evalMatch ? evalMatch[1] : String(command || "");
@@ -1529,7 +1627,8 @@ function discoverClaudeThreads(procTable, { limit = 12 } = {}) {
 
   const activeList = [...dedupedRoots.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   const historical = discoverHistoricalClaudeThreads(new Set(dedupedRoots.keys()), limit);
-  return [...activeList, ...historical];
+  const seen = new Set([...dedupedRoots.keys(), ...historical.map((t) => t.id)]);
+  return [...activeList, ...historical, ...discoverTranscriptClaudeThreads(seen)];
 }
 
 function indexCodexTranscripts() {
