@@ -76,6 +76,10 @@ function buildLaunchAgentEnv() {
     HOME,
     LANG: process.env.LANG || "en_US.UTF-8",
     PATH: [...new Set(pathParts)].join(path.delimiter),
+    SHELL: process.env.SHELL || "/bin/zsh",
+    TAILSCALE_BE_CLI: "1",
+    TERM: "xterm-256color",
+    USER: process.env.USER || os.userInfo().username,
     AGENT_HUB_PORT: String(PORT),
   };
   for (const [key, value] of Object.entries(process.env)) {
@@ -316,6 +320,7 @@ function getTailscaleInfo() {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 5000,
+      env: { ...process.env, TAILSCALE_BE_CLI: "1" },
     });
     const data = JSON.parse(raw);
     const dnsName = String(data.Self?.DNSName || "").replace(/\.$/, "");
@@ -333,6 +338,7 @@ function enableTailscaleServe() {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 10000,
+      env: { ...process.env, TAILSCALE_BE_CLI: "1" },
     });
     return { ok: true, output: out.trim() };
   } catch (err) {
@@ -347,6 +353,7 @@ function disableTailscaleServe() {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5000,
+      env: { ...process.env, TAILSCALE_BE_CLI: "1" },
     });
   } catch {
     // Ignore if not configured.

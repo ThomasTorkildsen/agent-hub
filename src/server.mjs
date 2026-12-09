@@ -520,23 +520,37 @@ export function ensureToken() {
 
 const TOKEN = ensureToken();
 
+let allowedTsLogin = null;
+let lastTsLoginAttemptMs = 0;
+
 function detectAllowedTailscaleLogin() {
   try {
     const raw = execFileSync(TAILSCALE_BIN, ["status", "--json"], {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
       timeout: 3000,
+      env: { ...process.env, TAILSCALE_BE_CLI: "1" },
     });
     const data = JSON.parse(raw);
     const selfUid = data.Self?.UserID;
     const user = selfUid && data.User ? data.User[String(selfUid)] : null;
     return user?.LoginName ? String(user.LoginName).toLowerCase() : null;
-  } catch {
+  } catch (err) {
+    console.error(`[${new Date().toISOString()}] failed to detect Tailscale login: ${err.stderr?.trim() || err.message}`);
     return null;
   }
 }
 
-const ALLOWED_TS_LOGIN = detectAllowedTailscaleLogin();
+function getAllowedTailscaleLogin() {
+  if (allowedTsLogin) return allowedTsLogin;
+  const now = Date.now();
+  if (now - lastTsLoginAttemptMs < 10_000) return null;
+  lastTsLoginAttemptMs = now;
+  allowedTsLogin = detectAllowedTailscaleLogin();
+  return allowedTsLogin;
+}
+
+getAllowedTailscaleLogin();
 
 function safeEqual(a, b) {
   const bufA = Buffer.from(String(a || ""));
@@ -547,7 +561,8 @@ function safeEqual(a, b) {
 
 function isAuthed(req) {
   const tsLogin = String(req.headers["tailscale-user-login"] || "").toLowerCase();
-  if (ALLOWED_TS_LOGIN && tsLogin && tsLogin === ALLOWED_TS_LOGIN) {
+  const allowedLogin = getAllowedTailscaleLogin();
+  if (allowedLogin && tsLogin && tsLogin === allowedLogin) {
     return true;
   }
   const cookies = (req.headers.cookie || "").split(/;\s*/);
