@@ -2,10 +2,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import qrcode from "qrcode-terminal";
 import {
   CAFFEINATE_BIN,
+  HOME,
   NODE_BIN,
   PORT,
   ROOT_DIR,
@@ -20,6 +22,245 @@ const STATE_PATH = dataPath("state.json");
 const TOKEN_PATH = dataPath(".token");
 const SERVER_LOG = dataPath("server.log");
 const SERVER_PATH = path.join(ROOT_DIR, "src/server.mjs");
+const IS_MACOS = process.platform === "darwin";
+const LAUNCHCTL_BIN = "/bin/launchctl";
+const LAUNCH_AGENT_LABEL = "com.agent-hub.server";
+const LAUNCH_AGENT_PLIST = path.join(HOME, "Library/LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
+const LAUNCHD_DOMAIN = typeof process.getuid === "function" ? `gui/${process.getuid()}` : "";
+const LAUNCHD_TARGET = LAUNCHD_DOMAIN ? `${LAUNCHD_DOMAIN}/${LAUNCH_AGENT_LABEL}` : "";
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function xmlEscape(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function stableNodeBin() {
+  let targetReal = NODE_BIN;
+  try {
+    targetReal = fs.realpathSync(NODE_BIN);
+  } catch {
+    return NODE_BIN;
+  }
+  for (const candidate of ["/opt/homebrew/bin/node", "/usr/local/bin/node"]) {
+    try {
+      if (fs.existsSync(candidate) && fs.realpathSync(candidate) === targetReal) {
+        return candidate;
+      }
+    } catch {
+      // Ignore broken symlinks.
+    }
+  }
+  return NODE_BIN;
+}
+
+function buildLaunchAgentEnv() {
+  const pathParts = [
+    ...String(process.env.PATH || "").split(path.delimiter),
+    path.join(HOME, ".local/bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  ].filter(Boolean);
+  const env = {
+    HOME,
+    LANG: process.env.LANG || "en_US.UTF-8",
+    PATH: [...new Set(pathParts)].join(path.delimiter),
+    AGENT_HUB_PORT: String(PORT),
+  };
+  for (const [key, value] of Object.entries(process.env)) {
+    if ((key.startsWith("AGENT_HUB_") || key.startsWith("MOBILE_HUB_")) && value) {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
+function renderLaunchAgentPlist() {
+  const env = buildLaunchAgentEnv();
+  const envXml = Object.entries(env)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `    <key>${xmlEscape(key)}</key>\n    <string>${xmlEscape(value)}</string>`)
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${xmlEscape(LAUNCH_AGENT_LABEL)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xmlEscape(stableNodeBin())}</string>
+    <string>${xmlEscape(SERVER_PATH)}</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>${xmlEscape(ROOT_DIR)}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+${envXml}
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>${xmlEscape(SERVER_LOG)}</string>
+  <key>StandardErrorPath</key>
+  <string>${xmlEscape(SERVER_LOG)}</string>
+</dict>
+</plist>
+`;
+}
+
+function getLaunchAgentInfo() {
+  if (!IS_MACOS || !LAUNCHD_TARGET) return { loaded: false, pid: null, state: "unsupported" };
+  try {
+    const out = execFileSync(LAUNCHCTL_BIN, ["print", LAUNCHD_TARGET], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+    });
+    const pidMatch = out.match(/^\s*pid = (\d+)/m);
+    const stateMatch = out.match(/^\s*state = (\S+)/m);
+    const pid = pidMatch ? Number(pidMatch[1]) : null;
+    return {
+      loaded: true,
+      pid: pid && Number.isFinite(pid) ? pid : null,
+      state: stateMatch ? stateMatch[1] : "unknown",
+    };
+  } catch {
+    return { loaded: false, pid: null, state: "unloaded" };
+  }
+}
+
+function killPidAndWait(pid, timeoutMs = 3000) {
+  if (!isPidAlive(pid)) return;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    return;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (isPidAlive(pid) && Date.now() < deadline) {
+    sleepMs(50);
+  }
+}
+
+function bootoutLaunchAgent() {
+  if (!IS_MACOS || !LAUNCHD_TARGET) return;
+  const before = getLaunchAgentInfo();
+  if (!before.loaded) return;
+  try {
+    execFileSync(LAUNCHCTL_BIN, ["bootout", LAUNCHD_TARGET], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+    });
+  } catch {
+    // May already be unloading.
+  }
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const cur = getLaunchAgentInfo();
+    if (!cur.loaded && (!before.pid || !isPidAlive(before.pid))) break;
+    sleepMs(50);
+  }
+}
+
+function bootstrapLaunchAgent() {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      execFileSync(LAUNCHCTL_BIN, ["bootstrap", LAUNCHD_DOMAIN, LAUNCH_AGENT_PLIST], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 5000,
+      });
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      sleepMs(300);
+    }
+  }
+  if (lastErr) {
+    const details = `${lastErr.stdout || ""}\n${lastErr.stderr || ""}\n${lastErr.message || ""}`.trim();
+    throw new Error(`Failed to bootstrap LaunchAgent (${LAUNCH_AGENT_LABEL}): ${details}`);
+  }
+  try {
+    execFileSync(LAUNCHCTL_BIN, ["enable", LAUNCHD_TARGET], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+    });
+  } catch {
+    // Already enabled.
+  }
+}
+
+function startViaLaunchAgent({ forceRestart = false } = {}) {
+  ensureDataDir();
+  fs.mkdirSync(path.dirname(LAUNCH_AGENT_PLIST), { recursive: true });
+  const nextPlist = renderLaunchAgentPlist();
+  const prevPlist = fs.existsSync(LAUNCH_AGENT_PLIST) ? fs.readFileSync(LAUNCH_AGENT_PLIST, "utf8") : null;
+  const plistChanged = prevPlist !== nextPlist;
+  if (plistChanged) {
+    fs.writeFileSync(LAUNCH_AGENT_PLIST, nextPlist, { mode: 0o600 });
+    fs.chmodSync(LAUNCH_AGENT_PLIST, 0o600);
+  }
+
+  const state = readState();
+  const info = getLaunchAgentInfo();
+
+  if (!info.loaded) {
+    killPidAndWait(state.caffeinatePid);
+    killPidAndWait(state.serverPid);
+    bootstrapLaunchAgent();
+  } else if (forceRestart || plistChanged) {
+    bootoutLaunchAgent();
+    bootstrapLaunchAgent();
+  } else if (!info.pid || !isPidAlive(info.pid)) {
+    execFileSync(LAUNCHCTL_BIN, ["kickstart", LAUNCHD_TARGET], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+    });
+  }
+
+  const deadline = Date.now() + 5000;
+  let serverPid = null;
+  let caffeinatePid = null;
+  while (Date.now() < deadline) {
+    const cur = getLaunchAgentInfo();
+    if (cur.pid && isPidAlive(cur.pid)) {
+      serverPid = cur.pid;
+      const st = readState();
+      if (st.serverPid === serverPid) {
+        caffeinatePid = isPidAlive(st.caffeinatePid) ? st.caffeinatePid : null;
+        break;
+      }
+    }
+    sleepMs(80);
+  }
+
+  if (!serverPid) {
+    throw new Error(`LaunchAgent (${LAUNCH_AGENT_LABEL}) did not start. Check ${SERVER_LOG}`);
+  }
+  return { serverPid, caffeinatePid };
+}
 
 function isPidAlive(pid) {
   if (!pid) return false;
@@ -133,36 +374,47 @@ function spawnCaffeinate(serverPid) {
 
 function stopHub() {
   const state = readState();
-  for (const key of ["caffeinatePid", "serverPid", "tunnelPid"]) {
-    if (isPidAlive(state[key])) {
-      try {
-        process.kill(state[key], "SIGTERM");
-      } catch {
-        // Already exited.
-      }
+  if (IS_MACOS) {
+    bootoutLaunchAgent();
+    if (fs.existsSync(LAUNCH_AGENT_PLIST)) {
+      fs.unlinkSync(LAUNCH_AGENT_PLIST);
     }
+  }
+  for (const key of ["caffeinatePid", "serverPid", "tunnelPid"]) {
+    killPidAndWait(state[key]);
   }
   disableTailscaleServe();
   saveState({});
-  console.log("Agent Hub stopped (Tailscale Serve and wake lock disabled).");
+  console.log("Agent Hub stopped (LaunchAgent, Tailscale Serve, and wake lock disabled).");
 }
 
-function startHub() {
-  const state = readState();
+function startHub({ forceRestart = false } = {}) {
   const token = ensureToken();
 
-  let serverPid = isPidAlive(state.serverPid) ? state.serverPid : null;
-  if (!serverPid) {
-    serverPid = spawnDetached(NODE_BIN, [SERVER_PATH], SERVER_LOG);
-  }
-  let caffeinatePid = isPidAlive(state.caffeinatePid) ? state.caffeinatePid : null;
-  if (!caffeinatePid) {
-    caffeinatePid = spawnCaffeinate(serverPid);
+  let serverPid = null;
+  let caffeinatePid = null;
+  let managedBy = "detached";
+
+  if (IS_MACOS) {
+    const launched = startViaLaunchAgent({ forceRestart });
+    serverPid = launched.serverPid;
+    caffeinatePid = launched.caffeinatePid;
+    managedBy = "launchd";
+  } else {
+    const state = readState();
+    serverPid = isPidAlive(state.serverPid) ? state.serverPid : null;
+    if (!serverPid) {
+      serverPid = spawnDetached(NODE_BIN, [SERVER_PATH], SERVER_LOG);
+    }
+    caffeinatePid = isPidAlive(state.caffeinatePid) ? state.caffeinatePid : null;
+    if (!caffeinatePid) {
+      caffeinatePid = spawnCaffeinate(serverPid);
+    }
   }
 
   const ts = getTailscaleInfo();
   if (!ts.ok) {
-    saveState({ serverPid, caffeinatePid, startedAt: new Date().toISOString() });
+    saveState({ ...readState(), serverPid, caffeinatePid, managedBy, startedAt: new Date().toISOString() });
     console.error(`Tailscale is not connected (${ts.state}). Sign in to the Tailscale app first.`);
     console.error(`Server is still running locally at http://127.0.0.1:${PORT}/?t=${token}`);
     process.exit(1);
@@ -172,13 +424,23 @@ function startHub() {
   const baseUrl = ts.dnsName ? `https://${ts.dnsName}` : `http://${ts.ip}:${PORT}`;
   if (!serve.ok) {
     console.error("Failed to enable Tailscale HTTPS Serve:\n" + serve.output);
-    saveState({ serverPid, caffeinatePid, tailscaleUrl: baseUrl, serveEnabled: false, startedAt: new Date().toISOString() });
+    saveState({
+      ...readState(),
+      serverPid,
+      caffeinatePid,
+      managedBy,
+      tailscaleUrl: baseUrl,
+      serveEnabled: false,
+      startedAt: new Date().toISOString(),
+    });
     process.exit(1);
   }
 
   saveState({
+    ...readState(),
     serverPid,
     caffeinatePid,
+    managedBy,
     tailscaleUrl: baseUrl,
     tailscaleIp: ts.ip,
     serveEnabled: true,
@@ -191,12 +453,18 @@ function startHub() {
 function statusHub(showQr) {
   const state = readState();
   const token = ensureToken();
-  const serverUp = isPidAlive(state.serverPid);
+  const agent = getLaunchAgentInfo();
+  const serverPid = agent.loaded && isPidAlive(agent.pid) ? agent.pid : state.serverPid;
+  const serverUp = isPidAlive(serverPid);
   const caffUp = isPidAlive(state.caffeinatePid);
   const ts = getTailscaleInfo();
-  console.log(`Server:    ${serverUp ? `running (PID ${state.serverPid})` : "stopped"}`);
-  console.log(`Wake lock: ${caffUp ? `active on AC power (caffeinate -s, PID ${state.caffeinatePid})` : "off"}`);
-  console.log(`Tailscale: ${ts.ok ? `connected (${ts.dnsName || ts.ip})` : `disconnected (${ts.state})`}`);
+  const mode = agent.loaded ? "LaunchAgent" : "detached";
+  const serverStatus = serverUp ? `running (PID ${serverPid}, ${mode})` : "stopped";
+  const caffStatus = caffUp ? `active on AC power (caffeinate -s, PID ${state.caffeinatePid})` : "off";
+  const tsStatus = ts.ok ? `connected (${ts.dnsName || ts.ip})` : `disconnected (${ts.state})`;
+  console.log(`Server:    ${serverStatus}`);
+  console.log(`Wake lock: ${caffStatus}`);
+  console.log(`Tailscale: ${tsStatus}`);
   if (serverUp && state.tailscaleUrl) {
     printLogin(state.tailscaleUrl, token, showQr);
   } else if (serverUp) {
@@ -233,21 +501,13 @@ if (cmd === "start") {
 }
 
 if (cmd === "restart") {
+  if (IS_MACOS) {
+    startHub({ forceRestart: true });
+    process.exit(0);
+  }
   const state = readState();
-  const prevPid = state.serverPid;
-  for (const key of ["caffeinatePid", "serverPid"]) {
-    if (isPidAlive(state[key])) {
-      try {
-        process.kill(state[key], "SIGTERM");
-      } catch {
-        // Already stopped.
-      }
-    }
-  }
-  const deadline = Date.now() + 3000;
-  while (prevPid && isPidAlive(prevPid) && Date.now() < deadline) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  }
+  killPidAndWait(state.caffeinatePid);
+  killPidAndWait(state.serverPid);
   state.serverPid = null;
   state.caffeinatePid = null;
   saveState(state);

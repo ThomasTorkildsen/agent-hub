@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -21,6 +21,7 @@ import { enrichThread } from "./enrichment.mjs";
 import {
   AGY_BIN,
   ASSETS_DIR,
+  CAFFEINATE_BIN,
   CODEX_BIN,
   DATA_DIR,
   DELEGATED_RUNS_DIR,
@@ -1301,14 +1302,84 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+const STATE_PATH = dataPath("state.json");
+let wakeLockChild = null;
+
+function startWakeLock() {
+  if (process.platform !== "darwin" || process.env.AGENT_HUB_NO_CAFFEINATE === "1") return null;
+  if (!fs.existsSync(CAFFEINATE_BIN)) return null;
+  try {
+    const child = spawn(CAFFEINATE_BIN, ["-s", "-w", String(process.pid)], {
+      stdio: "ignore",
+    });
+    child.unref();
+    wakeLockChild = child;
+    return child.pid || null;
+  } catch (err) {
+    console.error(`[${new Date().toISOString()}] failed to start caffeinate: ${err.message}`);
+    return null;
+  }
+}
+
+function stopWakeLock() {
+  if (!wakeLockChild?.pid) return;
+  try {
+    process.kill(wakeLockChild.pid, "SIGTERM");
+  } catch {
+    // Already exited.
+  }
+  wakeLockChild = null;
+}
+
+function recordRuntimeState(caffeinatePid) {
+  try {
+    ensureDataDir();
+    let existing = {};
+    try {
+      existing = JSON.parse(fs.readFileSync(STATE_PATH, "utf8"));
+    } catch {
+      existing = {};
+    }
+    const next = {
+      ...existing,
+      serverPid: process.pid,
+      caffeinatePid,
+      startedAt: new Date().toISOString(),
+    };
+    const temp = `${STATE_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(next, null, 2));
+    fs.renameSync(temp, STATE_PATH);
+  } catch (err) {
+    console.error(`[${new Date().toISOString()}] failed to update state.json: ${err.message}`);
+  }
+}
+
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`agent-hub listening on http://127.0.0.1:${PORT}`);
+  const caffeinatePid = startWakeLock();
+  recordRuntimeState(caffeinatePid);
+  console.log(`[${new Date().toISOString()}] agent-hub listening on http://127.0.0.1:${PORT} (pid ${process.pid})`);
   startCompletionWatcher(() => buildUnifiedThreads());
 });
 
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
+    console.log(`[${new Date().toISOString()}] agent-hub received ${signal}, shutting down`);
+    stopWakeLock();
     stopWhisperServer();
     process.exit(0);
   });
 }
+
+process.on("uncaughtException", (err) => {
+  console.error(`[${new Date().toISOString()}] uncaughtException:`, err);
+  stopWakeLock();
+  stopWhisperServer();
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error(`[${new Date().toISOString()}] unhandledRejection:`, reason);
+  stopWakeLock();
+  stopWhisperServer();
+  process.exit(1);
+});
