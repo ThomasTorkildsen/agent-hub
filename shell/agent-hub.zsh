@@ -34,13 +34,30 @@ _agent_can_tmux() {
   return 0
 }
 
+# Keep any wrapper the user defined before sourcing this file (e.g. a proxy)
+for _agent_hub_cli in claude codex agy; do
+  if (( $+functions[$_agent_hub_cli] )) && (( ! $+functions[_agent_hub_prev_$_agent_hub_cli] )); then
+    functions -c $_agent_hub_cli _agent_hub_prev_$_agent_hub_cli
+  fi
+done
+unset _agent_hub_cli
+
+_agent_hub_exec() {
+  local cli=$1; shift
+  if (( $+functions[_agent_hub_prev_$cli] )); then
+    _agent_hub_prev_$cli "$@"
+  else
+    command $cli "$@"
+  fi
+}
+
 # Automatically run interactive agent CLIs inside tracked tmux sessions
 claude() {
   if _agent_can_tmux claude "$@"; then
     "$_agent_hub_node" "$_agent_hub_dir/bin/agent-tmux.mjs" run claude "$@"
     return $?
   fi
-  command claude "$@"
+  _agent_hub_exec claude "$@"
 }
 
 codex() {
@@ -48,7 +65,7 @@ codex() {
     "$_agent_hub_node" "$_agent_hub_dir/bin/agent-tmux.mjs" run codex "$@"
     return $?
   fi
-  command codex "$@"
+  _agent_hub_exec codex "$@"
 }
 
 agy() {
@@ -56,7 +73,7 @@ agy() {
     "$_agent_hub_node" "$_agent_hub_dir/bin/agent-tmux.mjs" run agy "$@"
     return $?
   fi
-  command agy "$@"
+  _agent_hub_exec agy "$@"
 }
 
 # Interactive cockpit & quick launchers
