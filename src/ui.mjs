@@ -4159,7 +4159,7 @@ async function ensureAndStreamRaw() {
           title: openItem.title,
         }),
       });
-      if (!r.ok) { consoleEl.textContent = 'Could not connect to session.'; return; }
+      if (!r.ok) { const err = await r.json().catch(() => ({})); consoleEl.textContent = err.error || 'Could not connect to session.'; return; }
       const res = await r.json();
       openItem.tmuxName = res.name;
     }
