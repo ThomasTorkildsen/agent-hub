@@ -319,15 +319,36 @@ export function findClaudeTranscript(cwd, sessionId) {
     const direct = path.join(projectsDir, encodeClaudeProjectDir(cwd), `${sessionId}.jsonl`);
     if (fs.existsSync(direct)) return direct;
   }
+  const cached = claudeTranscriptIndex.byId.get(sessionId);
+  if (cached && fs.existsSync(cached)) return cached;
+  if (Date.now() - claudeTranscriptIndex.builtAtMs > CLAUDE_TRANSCRIPT_INDEX_TTL_MS) {
+    rebuildClaudeTranscriptIndex(projectsDir);
+  }
+  return claudeTranscriptIndex.byId.get(sessionId) ?? null;
+}
+
+const CLAUDE_TRANSCRIPT_INDEX_TTL_MS = 30_000;
+const claudeTranscriptIndex = { builtAtMs: 0, byId: new Map() };
+
+function rebuildClaudeTranscriptIndex(projectsDir) {
+  const byId = new Map();
   try {
     for (const dir of fs.readdirSync(projectsDir)) {
-      const candidate = path.join(projectsDir, dir, `${sessionId}.jsonl`);
-      if (fs.existsSync(candidate)) return candidate;
+      let names;
+      try {
+        names = fs.readdirSync(path.join(projectsDir, dir));
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (name.endsWith(".jsonl")) byId.set(name.slice(0, -6), path.join(projectsDir, dir, name));
+      }
     }
   } catch {
-    // Ignore errors.
+    return;
   }
-  return null;
+  claudeTranscriptIndex.byId = byId;
+  claudeTranscriptIndex.builtAtMs = Date.now();
 }
 
 function readFirstUserPrompt(file) {

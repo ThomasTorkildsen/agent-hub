@@ -120,6 +120,8 @@ ${envXml}
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>${xmlEscape(SERVER_LOG)}</string>
   <key>StandardErrorPath</key>
